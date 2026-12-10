@@ -46,6 +46,19 @@ export interface ClinicDashboardPermissions {
   canManageStoreOrders: boolean;
   /** Pick store supervisors among the staff (`supervisor.assign`). */
   canAssignSupervisors: boolean;
+  /** Clinic Dashboard V36 — breeders + fields (`clinic.client.read` / `.manage`). */
+  canViewClients: boolean;
+  canManageClients: boolean;
+  /** Part 2 — breeder / field medical records (`clinic.medical.*`). */
+  canViewClientRecords: boolean;
+  canCreateClientRecords: boolean;
+  canUpdateClientRecords: boolean;
+  canDeleteClientRecords: boolean;
+  canManageClientTreatments: boolean;
+  canManageClientVaccinations: boolean;
+  canRequestClientLabs: boolean;
+  canEnterClientLabResults: boolean;
+  canViewClientNotes: boolean;
 }
 
 const PERMISSION_KEYS: Record<keyof ClinicDashboardPermissions, string> = {
@@ -68,6 +81,17 @@ const PERMISSION_KEYS: Record<keyof ClinicDashboardPermissions, string> = {
   canViewStoreOrders: 'store.order.read',
   canManageStoreOrders: 'store.order.manage',
   canAssignSupervisors: 'supervisor.assign',
+  canViewClients: 'clinic.client.read',
+  canManageClients: 'clinic.client.manage',
+  canViewClientRecords: 'clinic.medical.read',
+  canCreateClientRecords: 'clinic.medical.create',
+  canUpdateClientRecords: 'clinic.medical.update',
+  canDeleteClientRecords: 'clinic.medical.delete',
+  canManageClientTreatments: 'clinic.medical.treatment.manage',
+  canManageClientVaccinations: 'clinic.medical.vaccination.manage',
+  canRequestClientLabs: 'clinic.medical.lab.request',
+  canEnterClientLabResults: 'clinic.medical.lab.result',
+  canViewClientNotes: 'clinic.medical.notes.read',
 };
 
 /**
@@ -83,6 +107,8 @@ export interface ClinicDashboardSummary {
   medical: ClinicMedicalStats | null;
   /** `clinic.appointment.read` */
   appointments: ClinicAppointmentStats | null;
+  /** `clinic.client.read` — non-archived breeders / fields (the info card). */
+  clients: { breeders: number; fields: number } | null;
   followersCount: number;
   rating: number | null;
   reviewsCount: number;
@@ -159,10 +185,11 @@ export class ClinicDashboardService {
   ): Promise<ClinicDashboardSummary> {
     const permissions = await this.permissionsFor(principal, organizationId);
 
-    const [animalsCount, medical, appointments, engagement] = await Promise.all([
+    const [animalsCount, medical, appointments, clients, engagement] = await Promise.all([
       permissions.canViewAnimals ? this.pets.countForClinic(organizationId) : null,
       permissions.canViewMedicalRecords ? this.dashboard.medicalStats(organizationId) : null,
       permissions.canViewAppointments ? this.dashboard.appointmentStats(organizationId) : null,
+      permissions.canViewClients ? this.dashboard.clientCounts(organizationId) : null,
       this.engagement.getSummary(organizationId, principal.userId),
     ]);
 
@@ -174,6 +201,7 @@ export class ClinicDashboardService {
           ? { ...medical, vaccinationsCount: 0, vaccinationsDueToday: 0 }
           : medical,
       appointments,
+      clients,
       followersCount: engagement.followersCount,
       rating: engagement.rating,
       reviewsCount: engagement.reviewsCount,

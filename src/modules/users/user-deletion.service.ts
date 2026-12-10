@@ -191,6 +191,22 @@ export class UserDeletionService {
           .update({ created_by_user_id: DELETED_USER_ID }),
       );
 
+      // Clinic breeder files linked to this account stay with the clinic as plain
+      // (unlinked) contacts. `linked_user_id` is SET NULL by the FK, which the
+      // breeder shape CHECK only allows for UNLINKED rows — so unlink them first.
+      count(
+        'clinic_clients',
+        await tx('clinic_clients')
+          .where({ linked_user_id: id })
+          .update({
+            linked_user_id: null,
+            link_status: 'UNLINKED',
+            link_requested_at: null,
+            left_at: tx.raw(`CASE WHEN link_status = 'LINKED' THEN now() ELSE left_at END`),
+            updated_at: tx.fn.now(),
+          }),
+      );
+
       // --- REMOVED: the user's own personal content -------------------------
       const drop = async (table: string, column: string): Promise<void> => {
         const n = await tx(table)

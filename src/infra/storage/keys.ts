@@ -17,6 +17,12 @@ export const StoragePrefix = {
   userAvatars: 'users/avatars',
   organizationFiles: 'organizations',
   medicalAttachments: 'medical-records',
+  /**
+   * Breeder / field medical record files — private, always
+   * `clinic-client-records/<organizationId>/<clientId>/…`, served only via
+   * short-lived signed URLs after a scope check.
+   */
+  clinicClientRecords: 'clinic-client-records',
   veterinarianDocuments: 'veterinarians/documents',
   advertisements: 'advertisements',
   /** Admin-managed images of the home-page section cards. Public. */

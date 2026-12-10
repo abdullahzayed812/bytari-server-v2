@@ -37,6 +37,12 @@ import {
   createOrgClinicAppointmentRouter,
 } from '../modules/clinic-appointments/index.js';
 import {
+  createMyClinicRelationsRouter,
+  createOrgClinicClientRouter,
+  createOrgClinicRecordRouter,
+  createMyClinicRecordsRouter,
+} from '../modules/clinic-clients/index.js';
+import {
   createAdminPoultrySupervisionRouter,
   createFarmRouter,
   createPoultryOpsRouter,
@@ -171,6 +177,16 @@ export function createApiRouter(c: Container): Router {
   // `/organizations/:organizationId/clinic-appointments*` (org-permissioned).
   router.use('/organizations', createOrgClinicAppointmentRouter(c));
   router.use('/clinic-appointments', createClinicAppointmentRouter(c));
+
+  // --- Clinic Dashboard V36: breeders + fields ----------------------
+  // Clinic side under `/organizations/:organizationId/clinic-clients*`
+  // (org-permissioned, CLINIC only); the client's viewer ("عياداتي" /
+  // "عيادات الحقل") under `/me/clinic-relations` (relationship-scoped).
+  // Part 2 medical records — mounted first: their routes authenticate per route.
+  router.use('/organizations', createOrgClinicRecordRouter(c));
+  router.use('/me/clinic-relations', createMyClinicRecordsRouter(c));
+  router.use('/organizations', createOrgClinicClientRouter(c));
+  router.use('/me/clinic-relations', createMyClinicRelationsRouter(c));
 
   // Clinic Dashboard: stats summary + the clinic-visible animal profile
   // (`/organizations/:organizationId/{clinic-dashboard/summary,animals/:animalId}`).

@@ -182,7 +182,8 @@ export const ErrorCode = {
   USER_DELETE_BLOCKED: 'USER_DELETE_BLOCKED',
   /**
    * `DELETE /admin/organizations/:id/permanent` refused (409). `details[0].rule`
-   * is `TYPE_NOT_PURGEABLE`, `NOT_DELETED` or `HOLDS_PET_OWNER_RECORDS`.
+   * is `TYPE_NOT_PURGEABLE`, `NOT_DELETED`, `HOLDS_PET_OWNER_RECORDS` or
+   * `HOLDS_CLINIC_RELATIONSHIPS` (a farm clinics keep as a field).
    */
   ORGANIZATION_PURGE_BLOCKED: 'ORGANIZATION_PURGE_BLOCKED',
 
@@ -271,6 +272,24 @@ export const ErrorCode = {
   SYNDICATE_HAS_BRANCHES: 'SYNDICATE_HAS_BRANCHES',
   /** Approve / reject on a market advertisement that is no longer PENDING. */
   MARKET_OFFER_NOT_PENDING: 'MARKET_OFFER_NOT_PENDING',
+
+  // --- Clinic Dashboard V36: breeders / fields ---
+  /** The account / farm already has a relationship with this clinic (the existing one is in `details`). */
+  CLINIC_CLIENT_ALREADY_EXISTS: 'CLINIC_CLIENT_ALREADY_EXISTS',
+  /** The action does not fit the relationship's current link status (e.g. accept a non-pending link). */
+  CLINIC_CLIENT_INVALID_STATE: 'CLINIC_CLIENT_INVALID_STATE',
+  /** An archived relationship takes no new action until restored. */
+  CLINIC_CLIENT_ARCHIVED: 'CLINIC_CLIENT_ARCHIVED',
+  /** The client left — only a new link request (accepted by them) brings it back. */
+  CLINIC_CLIENT_LEFT: 'CLINIC_CLIENT_LEFT',
+  /** The clinic cannot add itself / one of its own members, or a non-active farm. */
+  CLINIC_CLIENT_TARGET_INVALID: 'CLINIC_CLIENT_TARGET_INVALID',
+
+  // --- Clinic Dashboard V36 Part 2: breeder / field medical records ---
+  /** The record changed since the client read it (`expectedVersion` mismatch) — reload and retry. */
+  CLINIC_RECORD_VERSION_CONFLICT: 'CLINIC_RECORD_VERSION_CONFLICT',
+  /** The herd link does not point at one of this client's own "animals" records. */
+  CLINIC_RECORD_ANIMAL_INVALID: 'CLINIC_RECORD_ANIMAL_INVALID',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

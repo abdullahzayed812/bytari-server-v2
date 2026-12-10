@@ -14,7 +14,7 @@ export const PURGEABLE_ORGANIZATION_TYPES = ['CLINIC', 'VETERINARY_OFFICE', 'FAR
 
 /** Why `DELETE /admin/organizations/:id/permanent` refused — `details[0].rule` of a 409. */
 export type OrganizationPurgeBlockRule =
-  'TYPE_NOT_PURGEABLE' | 'NOT_DELETED' | 'HOLDS_PET_OWNER_RECORDS';
+  'TYPE_NOT_PURGEABLE' | 'NOT_DELETED' | 'HOLDS_PET_OWNER_RECORDS' | 'HOLDS_CLINIC_RELATIONSHIPS';
 
 export interface OrganizationPurgeResult {
   id: string;
@@ -53,6 +53,9 @@ const OWNED_RESTRICT_TABLES = [
   'cattle_batches',
   'veterinary_office_products',
   'veterinary_store_products',
+  // Clinic Dashboard V36 — a clinic's own breeders / fields (records first).
+  'clinic_client_records',
+  'clinic_clients',
 ] as const;
 
 /** Storage keys held by the organization's rows (deleted from storage after commit). */
@@ -69,6 +72,8 @@ const MEDIA_COLUMNS: ReadonlyArray<{ table: string; column: string; array?: bool
   { table: 'cattle_cases', column: 'image_key' },
   { table: 'veterinary_office_products', column: 'primary_image_key' },
   { table: 'veterinary_store_products', column: 'primary_image_key' },
+  { table: 'clinic_clients', column: 'photo_key' },
+  { table: 'clinic_client_records', column: 'attachment_key' },
 ];
 
 /**
@@ -163,6 +168,20 @@ export class OrganizationPurgeService {
           `The organization holds pet owners' records (${Object.entries(held)
             .map(([t, n]) => `${t}: ${n}`)
             .join(', ')}) — they are retained, so it stays deleted (hidden) instead`,
+        );
+      }
+
+      // A farm that clinics hold as a "field" is part of THEIR history — it stays
+      // soft-deleted rather than silently erasing another clinic's records.
+      const linkRow = (await tx('clinic_clients')
+        .where('farm_organization_id', id)
+        .count<{ count: string }>({ count: '*' })
+        .first()) as { count: string } | undefined;
+      const links = Number(linkRow?.count ?? 0);
+      if (links > 0) {
+        this.blocked(
+          'HOLDS_CLINIC_RELATIONSHIPS',
+          `Clinics keep this farm as a field (${links}) — it stays deleted (hidden) instead`,
         );
       }
 

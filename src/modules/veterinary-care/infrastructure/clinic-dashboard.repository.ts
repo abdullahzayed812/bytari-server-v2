@@ -56,6 +56,18 @@ function toCount(row: { count?: string | number } | undefined): number {
 export class ClinicDashboardRepository {
   constructor(private readonly db: Knex) {}
 
+  /** Non-archived breeders / fields of the clinic (Clinic Dashboard V36 info card). */
+  async clientCounts(organizationId: string): Promise<{ breeders: number; fields: number }> {
+    const rows = await this.db('clinic_clients')
+      .where({ organization_id: organizationId })
+      .whereNull('archived_at')
+      .groupBy('kind')
+      .select('kind')
+      .count<{ kind: string; count: string }[]>('* as count');
+    const by = new Map(rows.map((r) => [r.kind, Number(r.count)]));
+    return { breeders: by.get('BREEDER') ?? 0, fields: by.get('FIELD') ?? 0 };
+  }
+
   async medicalStats(organizationId: string): Promise<ClinicMedicalStats> {
     const today = businessToday();
     const org = { organization_id: organizationId };

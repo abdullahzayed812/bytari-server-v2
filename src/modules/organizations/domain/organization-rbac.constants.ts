@@ -119,6 +119,25 @@ export const ORG_PERMISSION_KEYS = [
   // reschedule / update status / complete.
   'clinic.appointment.read',
   'clinic.appointment.manage',
+  // --- Clinic Dashboard V36: breeders ("المربون") + fields ("الحقول") — CLINIC only ---
+  // `read` = the lists / profiles; `manage` = add, edit, link, archive, restore
+  // and the section settings. Granted to clinic VETERINARIAN + STAFF.
+  'clinic.client.read',
+  'clinic.client.manage',
+  // --- Clinic Dashboard V36 Part 2: breeder / field medical records — CLINIC only ---
+  // Client-level records (never the pet model). `treatment` = treat + rx,
+  // `vaccination` = vacc + remind, `lab.request` / `lab.result` split the lab
+  // workflow, `notes.read` = the clinic's private notes. VETERINARIAN: all;
+  // STAFF: all but delete.
+  'clinic.medical.read',
+  'clinic.medical.create',
+  'clinic.medical.update',
+  'clinic.medical.delete',
+  'clinic.medical.treatment.manage',
+  'clinic.medical.vaccination.manage',
+  'clinic.medical.lab.request',
+  'clinic.medical.lab.result',
+  'clinic.medical.notes.read',
   // --- Veterinary Syndicates / Unions — SYNDICATE organizations ---
   // A syndicate (main or subordinate/branch) has NO self-service creation —
   // an ADMIN creates it directly and becomes its OWNER, then assigns
@@ -243,6 +262,19 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'store.order.manage':
     'Confirm, process, ship, deliver or cancel this clinic/office store’s orders',
   'clinic.appointment.read': 'View appointment requests booked with this clinic',
+  'clinic.client.read': 'View this clinic’s breeders and fields (clinic dashboard)',
+  'clinic.client.manage':
+    'Add, edit, link, archive and restore this clinic’s breeders and fields, and set their sections',
+  'clinic.medical.read': 'View the medical records of this clinic’s breeders and fields',
+  'clinic.medical.create': 'Add medical records for this clinic’s breeders and fields',
+  'clinic.medical.update': 'Edit medical records of this clinic’s breeders and fields',
+  'clinic.medical.delete': 'Delete medical records of this clinic’s breeders and fields',
+  'clinic.medical.treatment.manage': 'Record treatments and prescriptions for breeders and fields',
+  'clinic.medical.vaccination.manage':
+    'Record group vaccinations and reminders for breeders and fields',
+  'clinic.medical.lab.request': 'Request laboratory tests for breeders and fields',
+  'clinic.medical.lab.result': 'Enter and edit laboratory results for breeders and fields',
+  'clinic.medical.notes.read': 'View and write the clinic’s private notes on breeders and fields',
   'clinic.appointment.manage':
     'Accept, reject, reschedule, complete or update the status of this clinic’s appointments',
   'syndicate.profile.manage': 'Update this syndicate’s profile fields and logo',
@@ -325,6 +357,19 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRoleKey, OrgPermissionKey[]> = {
     // the future Clinic Dashboard.
     'clinic.appointment.read',
     'clinic.appointment.manage',
+    // Clinic Dashboard V36 breeders + fields.
+    'clinic.client.read',
+    'clinic.client.manage',
+    // … and their medical records (Part 2).
+    'clinic.medical.read',
+    'clinic.medical.create',
+    'clinic.medical.update',
+    'clinic.medical.delete',
+    'clinic.medical.treatment.manage',
+    'clinic.medical.vaccination.manage',
+    'clinic.medical.lab.request',
+    'clinic.medical.lab.result',
+    'clinic.medical.notes.read',
   ],
   // Farm STAFF (employees) view the batches and do the day-to-day operational
   // entry — daily records, treatments & vaccinations (health events),
@@ -370,6 +415,18 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRoleKey, OrgPermissionKey[]> = {
     'vaccination.read',
     'vaccination.create',
     'vaccination.update',
+    // Clinic Dashboard V36 breeders + fields.
+    'clinic.client.read',
+    'clinic.client.manage',
+    // … and their medical records (Part 2) — never delete, like the pet model.
+    'clinic.medical.read',
+    'clinic.medical.create',
+    'clinic.medical.update',
+    'clinic.medical.treatment.manage',
+    'clinic.medical.vaccination.manage',
+    'clinic.medical.lab.request',
+    'clinic.medical.lab.result',
+    'clinic.medical.notes.read',
   ],
 };
 

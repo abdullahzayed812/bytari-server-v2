@@ -1,0 +1,1128 @@
+import type { Knex } from 'knex';
+import type { Logger } from 'pino';
+import { BadRequestError, ConflictError, NotFoundError } from '../../../shared/errors/app-error.js';
+import { ErrorCode } from '../../../shared/errors/error-codes.js';
+import type { EventBus } from '../../../shared/events/index.js';
+import { buildObjectKey, StoragePrefix, type ObjectStorage } from '../../../infra/storage/index.js';
+import { deleteReplacedObjects } from '../../../shared/storage/replaced-objects.js';
+import type { AuditContext } from '../../audit/audit.types.js';
+import type { AuditService } from '../../audit/audit.service.js';
+import type { MembershipRepository } from '../../organizations/infrastructure/membership.repository.js';
+import type { OrganizationRepository } from '../../organizations/infrastructure/organization.repository.js';
+import {
+  ClinicClientAuditAction,
+  ClinicClientAuditEntity,
+  ClinicClientEvent,
+  type ClinicClientKind,
+  type SectionSettingsScope,
+} from '../domain/clinic-client.constants.js';
+import {
+  defaultSections,
+  normalizeSections,
+  viewerSections,
+  type SectionSetting,
+} from '../domain/clinic-client.sections.js';
+import type {
+  ClientRelationDTO,
+  ClinicClient,
+  ClinicClientDTO,
+  ClinicClientListFilter,
+  CreateBreederInput,
+  UpdateClinicClientInput,
+} from '../domain/clinic-client.types.js';
+import type {
+  AccountCandidate,
+  ClinicClientPatch,
+  ClinicClientRepository,
+} from '../infrastructure/clinic-client.repository.js';
+
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === '23505';
+}
+
+/** A concurrent duplicate request lost the race on the (clinic, account|farm) unique index. */
+function duplicateConflict(err: unknown): never {
+  if (isUniqueViolation(err)) {
+    throw new ConflictError('This relationship already exists', {
+      code: ErrorCode.CLINIC_CLIENT_ALREADY_EXISTS,
+    });
+  }
+  throw err;
+}
+
+export interface ClinicClientActor {
+  actorUserId: string;
+  context?: AuditContext;
+}
+
+const ALLOWED_IMAGE_MIME = ['image/png', 'image/jpeg', 'image/webp'] as const;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_UPLOAD_URL_TTL_SECONDS = 600;
+const READ_URL_TTL_SECONDS = 3600;
+
+/** Normalize a typed / scanned farm ID: uppercase, no spaces or dashes. */
+export function normalizeFarmCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[\s-]/g, '');
+}
+
+/**
+ * Phone forms an account may be stored under (E.164) for a typed number:
+ * "0770 123 4567" → +9647701234567; "+964…" / "00964…" / "964…" as given.
+ */
+export function phoneCandidates(raw: string): string[] {
+  const digits = raw.replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
+  if (digits.length < 7) return [];
+  const out = new Set<string>();
+  if (digits.startsWith('00')) out.add(`+${digits.slice(2)}`);
+  else if (digits.startsWith('0')) out.add(`+964${digits.slice(1)}`);
+  else out.add(`+${digits}`);
+  return [...out];
+}
+
+/**
+ * Clinic Dashboard V36 — the clinic's breeders ("المربون") and fields ("الحقول").
+ *
+ * Clinic side: the route chain has already resolved the URL clinic, verified
+ * the caller's org permission and the clinic's operability; every read / write
+ * here is additionally scoped to `organization_id = :organizationId`, so a
+ * relationship of another clinic 404s.
+ *
+ * Client side ("عياداتي" / "عيادات الحقل"): scoped to the caller's own account
+ * (BREEDER: `linked_user_id`) or the farms the caller OWNS (FIELD). The DTO is
+ * the clinic as the client sees it: shared, unlocked sections only — never the
+ * internal note or another client's data. Anything else 404s.
+ *
+ * Linking always needs the other side's acceptance (PENDING → LINKED); leaving
+ * keeps the row (history) and re-linking needs a fresh acceptance.
+ */
+export class ClinicClientService {
+  private readonly log: Logger;
+
+  constructor(
+    private readonly db: Knex,
+    private readonly clients: ClinicClientRepository,
+    private readonly organizations: OrganizationRepository,
+    private readonly memberships: MembershipRepository,
+    private readonly storage: ObjectStorage,
+    private readonly audit: AuditService,
+    private readonly events: EventBus,
+    logger: Logger,
+  ) {
+    this.log = logger.child({ component: 'clinic-client-service' });
+  }
+
+  // =====================================================================
+  // clinic side — reads
+  // =====================================================================
+
+  async list(
+    organizationId: string,
+    filter: ClinicClientListFilter,
+  ): Promise<{ items: ClinicClientDTO[]; total: number }> {
+    const { items, total } = await this.clients.list(organizationId, filter);
+    return { items: await this.toClinicDTOs(organizationId, items), total };
+  }
+
+  async get(organizationId: string, clientId: string): Promise<ClinicClientDTO> {
+    const client = await this.mustFind(organizationId, clientId);
+    const [dto] = await this.toClinicDTOs(organizationId, [client]);
+    if (!dto) throw new NotFoundError('Client not found');
+    return dto;
+  }
+
+  async counts(organizationId: string): Promise<{ breeders: number; fields: number }> {
+    return this.clients.countActive(organizationId);
+  }
+
+  /**
+   * Find the ONE account an exact email / phone belongs to (never a fuzzy
+   * directory search) so the clinic can ask it to link. Returns the minimal
+   * identity + whether this clinic already holds a relationship with it.
+   */
+  async lookupAccount(
+    organizationId: string,
+    query: string,
+  ): Promise<{
+    account: { id: string; name: string } | null;
+    existing: { id: string; linkStatus: string; archived: boolean } | null;
+  }> {
+    const q = query.trim();
+    const candidate: AccountCandidate | null = q.includes('@')
+      ? await this.clients.findAccount({ email: q.toLowerCase() })
+      : await this.clients.findAccount({ phones: phoneCandidates(q) });
+    if (!candidate || !(await this.isEligibleAccount(organizationId, candidate.id))) {
+      return { account: null, existing: null };
+    }
+    const existing = await this.clients.findByOrgAndUser(organizationId, candidate.id);
+    return {
+      account: { id: candidate.id, name: candidate.name },
+      existing: existing
+        ? { id: existing.id, linkStatus: existing.linkStatus, archived: !!existing.archivedAt }
+        : null,
+    };
+  }
+
+  /** Resolve a farm by its public ID (QR / typed) for the "add field" sheet. */
+  async lookupFarm(
+    organizationId: string,
+    code: string,
+  ): Promise<{
+    farm: {
+      id: string;
+      name: string;
+      publicCode: string;
+      species: string | null;
+    } | null;
+    existing: { id: string; linkStatus: string; archived: boolean } | null;
+  }> {
+    // Only what identifies the farm — its contact details reach the clinic after consent.
+    const farm = await this.clients.findFarmByPublicCode(normalizeFarmCode(code));
+    if (!farm || farm.status !== 'ACTIVE') return { farm: null, existing: null };
+    const existing = await this.clients.findByOrgAndFarm(organizationId, farm.id);
+    return {
+      farm: {
+        id: farm.id,
+        name: farm.name,
+        publicCode: farm.publicCode,
+        species: farm.species,
+      },
+      existing: existing
+        ? { id: existing.id, linkStatus: existing.linkStatus, archived: !!existing.archivedAt }
+        : null,
+    };
+  }
+
+  // =====================================================================
+  // clinic side — writes
+  // =====================================================================
+
+  /** Manual breeder — no account; can be linked later. */
+  async createBreeder(
+    organizationId: string,
+    input: CreateBreederInput,
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    const created = await this.db.transaction(async (tx) => {
+      const client = await this.clients.insert(
+        {
+          organizationId,
+          kind: 'BREEDER',
+          displayName: input.displayName.trim(),
+          phone: input.phone.trim(),
+          address: input.address.trim(),
+          animalTypes: input.animalTypes.trim(),
+          clinicNote: input.clinicNote?.trim() || null,
+          linkedUserId: null,
+          farmOrganizationId: null,
+          linkStatus: 'UNLINKED',
+          linkRequestedAt: null,
+          createdByUserId: actor.actorUserId,
+        },
+        tx,
+      );
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_CREATED, client, actor, {
+        manual: true,
+      });
+      return client;
+    });
+    return this.get(organizationId, created.id);
+  }
+
+  /**
+   * Ask an app account to link — either an existing manual breeder
+   * (`clientId`) or a new breeder created from the account. The relationship
+   * stays PENDING until the user accepts in "عياداتي".
+   */
+  async requestBreederLink(
+    organizationId: string,
+    input: { userId: string; clientId?: string },
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    if (!(await this.isEligibleAccount(organizationId, input.userId))) {
+      throw new BadRequestError('This account cannot be added as a breeder of this clinic', {
+        code: ErrorCode.CLINIC_CLIENT_TARGET_INVALID,
+      });
+    }
+    const users = await this.clients.findUsersByIds([input.userId]);
+    const user = users.get(input.userId);
+    if (!user || user.status !== 'ACTIVE') throw new NotFoundError('Account not found');
+
+    const result = await this.db
+      .transaction(async (tx) => {
+        const existing = await this.clients.findByOrgAndUser(organizationId, input.userId, tx);
+        if (existing && input.clientId && existing.id !== input.clientId) {
+          throw new ConflictError('This account is already linked to another breeder file', {
+            code: ErrorCode.CLINIC_CLIENT_ALREADY_EXISTS,
+            details: [{ path: 'userId', message: existing.id, rule: 'existingClientId' }],
+          });
+        }
+        if (existing) return this.reRequest(existing, actor, tx);
+
+        if (input.clientId) {
+          const target = await this.clients.findByIdForUpdate(input.clientId, tx);
+          if (!target || target.organizationId !== organizationId || target.kind !== 'BREEDER') {
+            throw new NotFoundError('Breeder not found');
+          }
+          this.assertNotArchived(target);
+          if (target.linkStatus !== 'UNLINKED') {
+            throw new ConflictError('This breeder file is already linked or awaiting a response', {
+              code: ErrorCode.CLINIC_CLIENT_INVALID_STATE,
+            });
+          }
+          const updated = await this.clients.update(
+            target.id,
+            { linkedUserId: input.userId, linkStatus: 'PENDING', linkRequestedAt: new Date() },
+            tx,
+          );
+          await this.recordAudit(
+            tx,
+            ClinicClientAuditAction.CLINIC_CLIENT_LINK_REQUESTED,
+            updated,
+            actor,
+            {
+              userId: input.userId,
+            },
+          );
+          return { client: updated, notify: true };
+        }
+
+        // A new breeder created from the account: only the name is copied — the
+        // account's phone is shown live once the user accepts.
+        const client = await this.clients.insert(
+          {
+            organizationId,
+            kind: 'BREEDER',
+            displayName: user.name,
+            phone: null,
+            address: null,
+            animalTypes: null,
+            clinicNote: null,
+            linkedUserId: input.userId,
+            farmOrganizationId: null,
+            linkStatus: 'PENDING',
+            linkRequestedAt: new Date(),
+            createdByUserId: actor.actorUserId,
+          },
+          tx,
+        );
+        await this.recordAudit(
+          tx,
+          ClinicClientAuditAction.CLINIC_CLIENT_LINK_REQUESTED,
+          client,
+          actor,
+          {
+            userId: input.userId,
+            created: true,
+          },
+        );
+        return { client, notify: true };
+      })
+      .catch(duplicateConflict);
+
+    if (result.notify)
+      this.publishLink(ClinicClientEvent.LINK_REQUESTED, result.client, input.userId);
+    return this.get(organizationId, result.client.id);
+  }
+
+  /** Add a field = ask the owner of an existing, active farm (by its public ID) to link. */
+  async requestFieldLink(
+    organizationId: string,
+    input: { farmCode: string; clinicNote?: string | null },
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    const farm = await this.clients.findFarmByPublicCode(normalizeFarmCode(input.farmCode));
+    if (!farm || farm.status !== 'ACTIVE') throw new NotFoundError('Farm not found');
+    if (farm.id === organizationId) {
+      throw new BadRequestError('A clinic cannot add itself', {
+        code: ErrorCode.CLINIC_CLIENT_TARGET_INVALID,
+      });
+    }
+
+    const result = await this.db
+      .transaction(async (tx) => {
+        const existing = await this.clients.findByOrgAndFarm(organizationId, farm.id, tx);
+        if (existing) return this.reRequest(existing, actor, tx);
+        const client = await this.clients.insert(
+          {
+            organizationId,
+            kind: 'FIELD',
+            displayName: farm.name,
+            phone: null,
+            address: null,
+            animalTypes: null,
+            clinicNote: input.clinicNote?.trim() || null,
+            linkedUserId: null,
+            farmOrganizationId: farm.id,
+            linkStatus: 'PENDING',
+            linkRequestedAt: new Date(),
+            createdByUserId: actor.actorUserId,
+          },
+          tx,
+        );
+        await this.recordAudit(
+          tx,
+          ClinicClientAuditAction.CLINIC_CLIENT_LINK_REQUESTED,
+          client,
+          actor,
+          {
+            farmOrganizationId: farm.id,
+            created: true,
+          },
+        );
+        return { client, notify: true };
+      })
+      .catch(duplicateConflict);
+
+    if (result.notify) {
+      this.publishLink(ClinicClientEvent.LINK_REQUESTED, result.client, farm.ownerUserId);
+    }
+    return this.get(organizationId, result.client.id);
+  }
+
+  /** The clinic withdraws a request that is still awaiting an answer. */
+  async cancelLinkRequest(
+    organizationId: string,
+    clientId: string,
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO | null> {
+    const outcome = await this.db.transaction(async (tx) => {
+      const c = await this.lockInOrg(organizationId, clientId, tx);
+      if (c.linkStatus !== 'PENDING') {
+        throw new ConflictError('There is no pending link request to cancel', {
+          code: ErrorCode.CLINIC_CLIENT_INVALID_STATE,
+        });
+      }
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_LINK_CANCELLED, c, actor);
+      // Back to where it was before the request.
+      if (c.leftAt) {
+        return this.clients.update(c.id, { linkStatus: 'LEFT', linkRequestedAt: null }, tx);
+      }
+      if (c.kind === 'FIELD') {
+        // A field that was never linked has no history: the request simply disappears.
+        await tx('clinic_clients').where({ id: c.id }).del();
+        return null;
+      }
+      return this.clients.update(
+        c.id,
+        { linkStatus: 'UNLINKED', linkedUserId: null, linkRequestedAt: null },
+        tx,
+      );
+    });
+    return outcome ? this.get(organizationId, outcome.id) : null;
+  }
+
+  async update(
+    organizationId: string,
+    clientId: string,
+    input: UpdateClinicClientInput,
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    await this.db.transaction(async (tx) => {
+      const c = await this.lockInOrg(organizationId, clientId, tx);
+      this.assertNotArchived(c);
+      const patch: ClinicClientPatch = {};
+      if (input.clinicNote !== undefined) patch.clinicNote = input.clinicNote?.trim() || null;
+      // A field's identity is the farm itself (read live) — only the clinic note is the clinic's.
+      if (c.kind === 'BREEDER') {
+        if (input.displayName !== undefined) patch.displayName = input.displayName.trim();
+        if (input.phone !== undefined) patch.phone = input.phone?.trim() || null;
+        if (input.address !== undefined) patch.address = input.address?.trim() || null;
+        if (input.animalTypes !== undefined) patch.animalTypes = input.animalTypes?.trim() || null;
+      }
+      if (Object.keys(patch).length === 0) return;
+      const updated = await this.clients.update(c.id, patch, tx);
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_UPDATED, updated, actor, {
+        fields: Object.keys(patch),
+      });
+    });
+    return this.get(organizationId, clientId);
+  }
+
+  /** Hide from new transactions; records, history and (later) debts are kept. */
+  async archive(
+    organizationId: string,
+    clientId: string,
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    await this.db.transaction(async (tx) => {
+      const c = await this.lockInOrg(organizationId, clientId, tx);
+      if (c.archivedAt) {
+        throw new ConflictError('Already archived', { code: ErrorCode.CLINIC_CLIENT_ARCHIVED });
+      }
+      // An open invitation is withdrawn ("cancel-link"), not archived — otherwise the
+      // other side could accept into an archived relationship.
+      if (c.linkStatus === 'PENDING') {
+        throw new ConflictError('Cancel the pending link request instead of archiving it', {
+          code: ErrorCode.CLINIC_CLIENT_INVALID_STATE,
+        });
+      }
+      const updated = await this.clients.update(
+        c.id,
+        { archivedAt: new Date(), archivedByUserId: actor.actorUserId, archiveReason: 'CLINIC' },
+        tx,
+      );
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_ARCHIVED, updated, actor);
+    });
+    return this.get(organizationId, clientId);
+  }
+
+  /**
+   * Restore follows the archive reason: one the clinic archived comes back
+   * directly; one the client left (or a refused field) needs a new link request.
+   */
+  async restore(
+    organizationId: string,
+    clientId: string,
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    await this.db.transaction(async (tx) => {
+      const c = await this.lockInOrg(organizationId, clientId, tx);
+      if (!c.archivedAt) {
+        throw new ConflictError('Not archived', { code: ErrorCode.CLINIC_CLIENT_INVALID_STATE });
+      }
+      // The client ended (or refused) the relationship: only a new accepted request brings it back.
+      if (c.archiveReason !== 'CLINIC' || c.linkStatus === 'LEFT' || c.linkStatus === 'DECLINED') {
+        throw new ConflictError('The client ended this relationship — send a new link request', {
+          code: ErrorCode.CLINIC_CLIENT_LEFT,
+        });
+      }
+      const updated = await this.clients.update(
+        c.id,
+        { archivedAt: null, archivedByUserId: null, archiveReason: null },
+        tx,
+      );
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_RESTORED, updated, actor);
+    });
+    return this.get(organizationId, clientId);
+  }
+
+  // --- section settings ------------------------------------------------
+
+  async getDefaultSections(
+    organizationId: string,
+    kind: ClinicClientKind,
+  ): Promise<SectionSetting[]> {
+    return normalizeSections(kind, await this.clients.getDefaults(organizationId, kind));
+  }
+
+  /**
+   * Save a section layout. Scope (design "تطبيق على"):
+   *  - `one`       → this client only (`clientId` required);
+   *  - `all`       → every existing client of the kind;
+   *  - `future`    → the clinic default (new clients + clients without an override);
+   *  - `allfuture` → both.
+   * The layout is normalized server-side: locks can never be lifted.
+   */
+  async saveSections(
+    organizationId: string,
+    input: {
+      kind: ClinicClientKind;
+      clientId?: string;
+      scope: SectionSettingsScope;
+      sections: unknown;
+    },
+    actor: ClinicClientActor,
+  ): Promise<SectionSetting[]> {
+    const sections = normalizeSections(input.kind, input.sections);
+    await this.db.transaction(async (tx) => {
+      if (input.scope === 'one') {
+        if (!input.clientId) throw new BadRequestError('clientId is required for scope "one"');
+        const c = await this.lockInOrg(organizationId, input.clientId, tx);
+        if (c.kind !== input.kind) throw new NotFoundError('Client not found');
+        await this.clients.update(c.id, { sections }, tx);
+      }
+      if (input.scope === 'all' || input.scope === 'allfuture') {
+        await this.clients.setSectionsForAll(organizationId, input.kind, sections, tx);
+      }
+      if (input.scope === 'future') {
+        // "New cards only": existing cards that still follow the old default keep
+        // it — snapshot it onto them before the default changes.
+        const previous = normalizeSections(
+          input.kind,
+          await this.clients.getDefaults(organizationId, input.kind, tx),
+        );
+        await this.clients.snapshotDefaultsOnto(organizationId, input.kind, previous, tx);
+      }
+      if (input.scope === 'future' || input.scope === 'allfuture') {
+        await this.clients.upsertDefaults(
+          organizationId,
+          input.kind,
+          sections,
+          actor.actorUserId,
+          tx,
+        );
+      }
+      await this.audit.record(
+        {
+          action: ClinicClientAuditAction.CLINIC_CLIENT_SECTIONS_UPDATED,
+          entityType: ClinicClientAuditEntity.CLINIC_CLIENT,
+          entityId: input.clientId ?? null,
+          actorUserId: actor.actorUserId,
+          metadata: { organizationId, kind: input.kind, scope: input.scope },
+          context: actor.context,
+        },
+        tx,
+      );
+    });
+    return sections;
+  }
+
+  // --- photo (manual breeders) -------------------------------------------
+
+  async requestPhotoUpload(
+    organizationId: string,
+    clientId: string,
+    input: { filename: string; mimeType: string; size: number },
+  ): Promise<{
+    storageKey: string;
+    uploadUrl: string;
+    method: 'PUT';
+    headers: Record<string, string>;
+    expiresInSeconds: number;
+  }> {
+    const c = await this.mustFind(organizationId, clientId);
+    if (c.kind !== 'BREEDER') throw new BadRequestError('A field shows its farm photo');
+    this.assertImage(input.mimeType, input.size);
+    const storageKey = buildObjectKey(StoragePrefix.organizationFiles, input.filename);
+    const uploadUrl = await this.storage.getSignedUrl(storageKey, {
+      operation: 'put',
+      expiresIn: IMAGE_UPLOAD_URL_TTL_SECONDS,
+      contentType: input.mimeType,
+    });
+    return {
+      storageKey,
+      uploadUrl,
+      method: 'PUT',
+      headers: { 'Content-Type': input.mimeType },
+      expiresInSeconds: IMAGE_UPLOAD_URL_TTL_SECONDS,
+    };
+  }
+
+  async setPhoto(
+    organizationId: string,
+    clientId: string,
+    input: { storageKey: string | null; mimeType?: string },
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    if (input.storageKey !== null) {
+      if (!input.storageKey.startsWith(`${StoragePrefix.organizationFiles}/`)) {
+        throw new BadRequestError('storage key does not belong to organization uploads', {
+          code: ErrorCode.STORAGE_KEY_MISMATCH,
+        });
+      }
+      const head = await this.storage.head(input.storageKey);
+      if (!head) {
+        throw new BadRequestError('no uploaded object exists at that storage key', {
+          code: ErrorCode.STORAGE_OBJECT_MISSING,
+        });
+      }
+      this.assertImage(head.contentType ?? input.mimeType ?? '', head.size);
+    }
+    let previous: string | null = null;
+    await this.db.transaction(async (tx) => {
+      const c = await this.lockInOrg(organizationId, clientId, tx);
+      if (c.kind !== 'BREEDER') throw new BadRequestError('A field shows its farm photo');
+      this.assertNotArchived(c);
+      previous = c.photoKey;
+      const updated = await this.clients.update(c.id, { photoKey: input.storageKey }, tx);
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_UPDATED, updated, actor, {
+        fields: ['photo'],
+      });
+    });
+    await deleteReplacedObjects(this.storage, this.log, [previous], [input.storageKey], {
+      clinicClientId: clientId,
+    });
+    return this.get(organizationId, clientId);
+  }
+
+  // =====================================================================
+  // client side — "عياداتي" (BREEDER) / "عيادات الحقل" (FIELD)
+  // =====================================================================
+
+  /**
+   * The caller's relationships. BREEDER = their own account; FIELD = farms
+   * they OWN (optionally one farm). Pending invitations, current and previous
+   * clinics — the shape the viewer splits into its three areas.
+   */
+  async listMyRelations(
+    userId: string,
+    kind: ClinicClientKind,
+    farmId?: string,
+  ): Promise<ClientRelationDTO[]> {
+    let rows: ClinicClient[];
+    if (kind === 'BREEDER') {
+      rows = await this.clients.listForUser(userId);
+    } else {
+      const owned = await this.clients.findOwnedFarmIds(userId);
+      const farmIds = farmId ? owned.filter((id) => id === farmId) : owned;
+      if (farmId && farmIds.length === 0) throw new NotFoundError('Farm not found');
+      rows = await this.clients.listForFarms(farmIds);
+    }
+    return this.toRelationDTOs(rows);
+  }
+
+  /** The caller's own farms + their public IDs — what a clinic types / scans to add the field. */
+  async listMyFarms(
+    userId: string,
+  ): Promise<
+    Array<{ id: string; name: string; publicCode: string; species: string | null; status: string }>
+  > {
+    const farms = await this.clients.listOwnedFarms(userId);
+    return farms.map((f) => ({
+      id: f.id,
+      name: f.name,
+      publicCode: f.publicCode,
+      species: f.species,
+      status: (f as { status?: string }).status ?? 'ACTIVE',
+    }));
+  }
+
+  async getMyRelation(userId: string, relationId: string): Promise<ClientRelationDTO> {
+    const c = await this.clients.findById(relationId);
+    if (!c || !(await this.isClientSide(userId, c)) || c.linkStatus === 'DECLINED') {
+      throw new NotFoundError('Clinic relationship not found');
+    }
+    const [dto] = await this.toRelationDTOs([c]);
+    if (!dto) throw new NotFoundError('Clinic relationship not found');
+    return dto;
+  }
+
+  async respond(
+    userId: string,
+    relationId: string,
+    accept: boolean,
+    actor: ClinicClientActor,
+  ): Promise<ClientRelationDTO | null> {
+    const updated = await this.db.transaction(async (tx) => {
+      const c = await this.clients.findByIdForUpdate(relationId, tx);
+      if (!c || !(await this.isClientSide(userId, c))) {
+        throw new NotFoundError('Clinic relationship not found');
+      }
+      if (c.linkStatus !== 'PENDING') {
+        throw new ConflictError('There is no pending request to answer', {
+          code: ErrorCode.CLINIC_CLIENT_INVALID_STATE,
+        });
+      }
+      const clinic = await this.organizations.findById(c.organizationId);
+      if (accept && (!clinic || clinic.status !== 'ACTIVE')) {
+        throw new NotFoundError('Clinic relationship not found');
+      }
+      const now = new Date();
+      let patch: ClinicClientPatch;
+      if (accept) {
+        // A RE-link (the relationship was linked before and then ended, or the
+        // file is now linked to a different account) never re-exposes history:
+        // the viewer only shows what is shared from this acceptance on.
+        patch = c.firstLinkedAt
+          ? { linkStatus: 'LINKED', linkRespondedAt: now, leftAt: null, sharedHistoryFrom: now }
+          : { linkStatus: 'LINKED', linkRespondedAt: now, leftAt: null, firstLinkedAt: now };
+      } else if (c.leftAt) {
+        patch = {
+          linkStatus: 'LEFT',
+          linkRespondedAt: now,
+          archivedAt: c.archivedAt ?? now,
+          archiveReason: 'CLIENT_LEFT',
+        };
+      } else if (c.kind === 'FIELD') {
+        patch = {
+          linkStatus: 'DECLINED',
+          linkRespondedAt: now,
+          archivedAt: c.archivedAt ?? now,
+          archiveReason: 'LINK_DECLINED',
+        };
+      } else {
+        // A refused breeder link leaves the clinic's own contact, unlinked.
+        patch = { linkStatus: 'UNLINKED', linkedUserId: null, linkRespondedAt: now };
+      }
+      const next = await this.clients.update(c.id, patch, tx);
+      await this.recordAudit(
+        tx,
+        accept
+          ? ClinicClientAuditAction.CLINIC_CLIENT_LINK_ACCEPTED
+          : ClinicClientAuditAction.CLINIC_CLIENT_LINK_DECLINED,
+        next,
+        actor,
+      );
+      return next;
+    });
+    await this.publishToClinic(
+      accept ? ClinicClientEvent.LINK_ACCEPTED : ClinicClientEvent.LINK_DECLINED,
+      updated,
+      userId,
+    );
+    if (!accept) return null;
+    const [dto] = await this.toRelationDTOs([updated]);
+    return dto ?? null;
+  }
+
+  /** "مغادرة العيادة" — history, receipts and debts stay; re-linking needs a new acceptance. */
+  async leave(
+    userId: string,
+    relationId: string,
+    actor: ClinicClientActor,
+  ): Promise<ClientRelationDTO> {
+    const updated = await this.db.transaction(async (tx) => {
+      const c = await this.clients.findByIdForUpdate(relationId, tx);
+      if (!c || !(await this.isClientSide(userId, c))) {
+        throw new NotFoundError('Clinic relationship not found');
+      }
+      if (c.linkStatus !== 'LINKED') {
+        throw new ConflictError('Only a linked clinic can be left', {
+          code: ErrorCode.CLINIC_CLIENT_INVALID_STATE,
+        });
+      }
+      const now = new Date();
+      const next = await this.clients.update(
+        c.id,
+        {
+          linkStatus: 'LEFT',
+          leftAt: now,
+          // The client's decision wins over an earlier clinic archive: the clinic
+          // cannot "restore" it, only send a new request the client must accept.
+          archivedAt: c.archivedAt ?? now,
+          archiveReason: 'CLIENT_LEFT',
+        },
+        tx,
+      );
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_LEFT, next, actor);
+      return next;
+    });
+    await this.publishToClinic(ClinicClientEvent.LEFT, updated, userId);
+    const [dto] = await this.toRelationDTOs([updated]);
+    if (!dto) throw new NotFoundError('Clinic relationship not found');
+    return dto;
+  }
+
+  // =====================================================================
+  // access helpers for the medical records (Part 2)
+  // =====================================================================
+
+  /** The clinic's client, scoped to the clinic (404 otherwise). */
+  async findInClinic(organizationId: string, clientId: string): Promise<ClinicClient> {
+    return this.mustFind(organizationId, clientId);
+  }
+
+  /** Effective, normalized section layout of a client (override or clinic default). */
+  async sectionsFor(client: ClinicClient): Promise<SectionSetting[]> {
+    const m = await this.effectiveSections(client.organizationId, [client]);
+    return m.get(client.id)?.sections ?? defaultSections(client.kind);
+  }
+
+  /**
+   * The app account that currently stands for the client: the linked breeder
+   * account, or the CURRENT owner of the field's farm. `null` unless the
+   * relationship is a current, accepted link.
+   */
+  async currentClientUserId(client: ClinicClient): Promise<string | null> {
+    if (client.linkStatus !== 'LINKED' || client.archivedAt) return null;
+    if (client.kind === 'BREEDER') return client.linkedUserId;
+    if (!client.farmOrganizationId) return null;
+    const farms = await this.clients.findFarmsByIds([client.farmOrganizationId]);
+    return farms.get(client.farmOrganizationId)?.ownerUserId ?? null;
+  }
+
+  /**
+   * The client viewer's gate for any record read: the caller is the client
+   * side of a CURRENT, accepted relationship (not left, not archived by the
+   * clinic, not declined) with an active clinic. Everything else — former
+   * clients, old URLs, other users' ids — is a plain 404.
+   */
+  async viewerAccess(
+    userId: string,
+    relationId: string,
+  ): Promise<{ client: ClinicClient; sections: SectionSetting[] }> {
+    const c = await this.clients.findById(relationId);
+    if (!c || c.linkStatus !== 'LINKED' || c.archivedAt || !(await this.isClientSide(userId, c))) {
+      throw new NotFoundError('Clinic relationship not found');
+    }
+    const org = await this.organizations.findById(c.organizationId);
+    if (!org || org.status !== 'ACTIVE') throw new NotFoundError('Clinic relationship not found');
+    return { client: c, sections: viewerSections(c.kind, await this.sectionsFor(c)) };
+  }
+
+  async userDisplayName(userId: string): Promise<string | null> {
+    const users = await this.clients.findUsersByIds([userId]);
+    return users.get(userId)?.name ?? null;
+  }
+
+  // =====================================================================
+  // helpers
+  // =====================================================================
+
+  private async mustFind(organizationId: string, clientId: string): Promise<ClinicClient> {
+    const c = await this.clients.findInOrganization(organizationId, clientId);
+    if (!c) throw new NotFoundError('Client not found');
+    return c;
+  }
+
+  private async lockInOrg(
+    organizationId: string,
+    clientId: string,
+    tx: Knex.Transaction,
+  ): Promise<ClinicClient> {
+    const c = await this.clients.findByIdForUpdate(clientId, tx);
+    if (!c || c.organizationId !== organizationId) throw new NotFoundError('Client not found');
+    return c;
+  }
+
+  private assertNotArchived(c: ClinicClient): void {
+    if (c.archivedAt) {
+      throw new ConflictError('This client is archived — restore it first', {
+        code: ErrorCode.CLINIC_CLIENT_ARCHIVED,
+      });
+    }
+  }
+
+  private assertImage(mimeType: string, size: number): void {
+    if (!Number.isInteger(size) || size <= 0 || size > MAX_IMAGE_BYTES) {
+      throw new BadRequestError(`image exceeds the ${MAX_IMAGE_BYTES}-byte limit`, {
+        code: ErrorCode.FILE_TOO_LARGE,
+      });
+    }
+    if (!(ALLOWED_IMAGE_MIME as readonly string[]).includes(mimeType)) {
+      throw new BadRequestError(`MIME type "${mimeType}" is not allowed`, {
+        code: ErrorCode.UNSUPPORTED_FILE_TYPE,
+      });
+    }
+  }
+
+  /** A clinic never adds itself: not its owner, not one of its active members. */
+  private async isEligibleAccount(organizationId: string, userId: string): Promise<boolean> {
+    const org = await this.organizations.findById(organizationId);
+    if (!org || org.ownerUserId === userId) return false;
+    const m = await this.memberships.findByUserAndOrg(userId, organizationId);
+    return m?.status !== 'ACTIVE';
+  }
+
+  /** Re-send a request for an existing relationship (left / refused field / unlinked). */
+  private async reRequest(
+    existing: ClinicClient,
+    actor: ClinicClientActor,
+    tx: Knex.Transaction,
+  ): Promise<{ client: ClinicClient; notify: boolean }> {
+    const locked = (await this.clients.findByIdForUpdate(existing.id, tx)) ?? existing;
+    if (locked.linkStatus === 'PENDING') return { client: locked, notify: false };
+    if (locked.linkStatus === 'LINKED') {
+      throw new ConflictError('Already linked to this clinic', {
+        code: ErrorCode.CLINIC_CLIENT_ALREADY_EXISTS,
+        details: [{ path: 'id', message: locked.id, rule: 'existingClientId' }],
+      });
+    }
+    if (locked.archivedAt && locked.archiveReason === 'CLINIC') {
+      throw new ConflictError('This client is archived — restore it first', {
+        code: ErrorCode.CLINIC_CLIENT_ARCHIVED,
+        details: [{ path: 'id', message: locked.id, rule: 'existingClientId' }],
+      });
+    }
+    // Back in the clinic's active list while the request awaits an answer;
+    // a refusal re-archives it (see `respond`).
+    const updated = await this.clients.update(
+      locked.id,
+      {
+        linkStatus: 'PENDING',
+        linkRequestedAt: new Date(),
+        archivedAt: null,
+        archivedByUserId: null,
+        archiveReason: null,
+      },
+      tx,
+    );
+    await this.recordAudit(
+      tx,
+      ClinicClientAuditAction.CLINIC_CLIENT_LINK_REQUESTED,
+      updated,
+      actor,
+      {
+        reRequest: true,
+      },
+    );
+    return { client: updated, notify: true };
+  }
+
+  private async isClientSide(userId: string, c: ClinicClient): Promise<boolean> {
+    if (c.kind === 'BREEDER') return c.linkedUserId === userId;
+    if (!c.farmOrganizationId) return false;
+    const farms = await this.clients.findFarmsByIds([c.farmOrganizationId]);
+    return farms.get(c.farmOrganizationId)?.ownerUserId === userId;
+  }
+
+  private async effectiveSections(
+    organizationId: string,
+    clients: ClinicClient[],
+  ): Promise<Map<string, { sections: SectionSetting[]; customized: boolean }>> {
+    const defaults = new Map<string, unknown>();
+    const out = new Map<string, { sections: SectionSetting[]; customized: boolean }>();
+    for (const c of clients) {
+      const orgId = c.organizationId || organizationId;
+      const dKey = `${orgId}:${c.kind}`;
+      if (c.sections == null && !defaults.has(dKey)) {
+        defaults.set(dKey, await this.clients.getDefaults(orgId, c.kind));
+      }
+      const raw = c.sections ?? defaults.get(dKey) ?? defaultSections(c.kind);
+      out.set(c.id, { sections: normalizeSections(c.kind, raw), customized: c.sections != null });
+    }
+    return out;
+  }
+
+  private async readUrl(key: string | null): Promise<string | null> {
+    if (!key) return null;
+    try {
+      return (
+        this.storage.getPublicUrl(key) ??
+        (await this.storage.getSignedUrl(key, {
+          operation: 'get',
+          expiresIn: READ_URL_TTL_SECONDS,
+        }))
+      );
+    } catch (err) {
+      this.log.warn({ err, key }, 'could not build a read URL');
+      return null;
+    }
+  }
+
+  private async toClinicDTOs(
+    organizationId: string,
+    clients: ClinicClient[],
+  ): Promise<ClinicClientDTO[]> {
+    const farms = await this.clients.findFarmsByIds(
+      clients.map((c) => c.farmOrganizationId).filter((x): x is string => !!x),
+    );
+    const users = await this.clients.findUsersByIds(
+      clients.map((c) => c.linkedUserId).filter((x): x is string => !!x),
+    );
+    const sections = await this.effectiveSections(organizationId, clients);
+    return Promise.all(
+      clients.map(async (c) => {
+        const farm = c.farmOrganizationId ? farms.get(c.farmOrganizationId) : undefined;
+        const user = c.linkedUserId ? users.get(c.linkedUserId) : undefined;
+        const linked = c.linkStatus === 'LINKED';
+        // The farm's contact details and photo (read live) reach the clinic only
+        // while the owner's consent stands — never before acceptance or after leaving.
+        const consented = linked;
+        const s = sections.get(c.id) ?? { sections: defaultSections(c.kind), customized: false };
+        return {
+          id: c.id,
+          kind: c.kind,
+          // A field is the farm itself — name / phone / address are read live.
+          displayName: farm?.name ?? c.displayName,
+          phone: farm
+            ? consented
+              ? farm.phone
+              : null
+            : (c.phone ?? (linked ? (user?.phone ?? null) : null)),
+          address: farm ? (consented ? farm.address : null) : c.address,
+          animalTypes: farm ? farm.species : c.animalTypes,
+          clinicNote: c.clinicNote,
+          photoUrl: await this.readUrl(farm ? (consented ? farm.imageKey : null) : c.photoKey),
+          linkStatus: c.linkStatus,
+          linkedUser: user ? { id: user.id, name: user.name } : null,
+          // Who "تواصل → محادثة" opens a chat with: the linked account, or the
+          // field's owner — only while the relationship is LINKED.
+          contactUserId: linked ? (farm ? farm.ownerUserId : (c.linkedUserId ?? null)) : null,
+          farm: farm
+            ? { id: farm.id, name: farm.name, publicCode: farm.publicCode, species: farm.species }
+            : null,
+          archivedAt: c.archivedAt?.toISOString() ?? null,
+          archiveReason: c.archiveReason,
+          sections: s.sections,
+          sectionsCustomized: s.customized,
+          createdAt: c.createdAt.toISOString(),
+        };
+      }),
+    );
+  }
+
+  private async toRelationDTOs(clients: ClinicClient[]): Promise<ClientRelationDTO[]> {
+    const visible = clients.filter((c) => c.linkStatus !== 'DECLINED');
+    const clinics = await this.clients.findClinicsByIds([
+      ...new Set(visible.map((c) => c.organizationId)),
+    ]);
+    const farms = await this.clients.findFarmsByIds(
+      visible.map((c) => c.farmOrganizationId).filter((x): x is string => !!x),
+    );
+    const sections = await this.effectiveSections('', visible);
+    const out: ClientRelationDTO[] = [];
+    for (const c of visible) {
+      const clinic = clinics.get(c.organizationId);
+      if (!clinic) continue;
+      const org = await this.organizations.findById(c.organizationId);
+      // A deleted clinic disappears from the viewer.
+      if (!org || org.status === 'DEACTIVATED') continue;
+      const farm = c.farmOrganizationId ? farms.get(c.farmOrganizationId) : undefined;
+      const previous = c.linkStatus === 'LEFT' || (c.linkStatus === 'LINKED' && !!c.archivedAt);
+      out.push({
+        relationId: c.id,
+        kind: c.kind,
+        linkStatus: c.linkStatus,
+        clinic: {
+          id: clinic.id,
+          name: clinic.name,
+          address: clinic.address,
+          phone: clinic.phone,
+          logoUrl: await this.readUrl(clinic.logoKey),
+        },
+        farm: farm ? { id: farm.id, name: farm.name, publicCode: farm.publicCode } : null,
+        // Only a current, accepted relationship exposes sections.
+        sections:
+          c.linkStatus === 'LINKED' && !previous
+            ? viewerSections(c.kind, sections.get(c.id)?.sections ?? defaultSections(c.kind))
+            : [],
+        requestedAt: c.linkRequestedAt?.toISOString() ?? null,
+        leftAt: c.leftAt?.toISOString() ?? null,
+        previous,
+      });
+    }
+    return out;
+  }
+
+  private async recordAudit(
+    tx: Knex.Transaction,
+    action: string,
+    client: ClinicClient,
+    actor: ClinicClientActor,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    await this.audit.record(
+      {
+        action,
+        entityType: ClinicClientAuditEntity.CLINIC_CLIENT,
+        entityId: client.id,
+        actorUserId: actor.actorUserId,
+        metadata: {
+          organizationId: client.organizationId,
+          kind: client.kind,
+          linkStatus: client.linkStatus,
+          ...extra,
+        },
+        context: actor.context,
+      },
+      tx,
+    );
+  }
+
+  private publishLink(name: string, client: ClinicClient, targetUserId: string): void {
+    this.events.publish(name, {
+      relationId: client.id,
+      organizationId: client.organizationId,
+      kind: client.kind,
+      farmOrganizationId: client.farmOrganizationId,
+      targetUserId,
+    });
+  }
+
+  private async publishToClinic(
+    name: string,
+    client: ClinicClient,
+    actorUserId: string,
+  ): Promise<void> {
+    const org = await this.organizations.findById(client.organizationId);
+    this.events.publish(name, {
+      relationId: client.id,
+      organizationId: client.organizationId,
+      ownerUserId: org?.ownerUserId ?? null,
+      kind: client.kind,
+      farmOrganizationId: client.farmOrganizationId,
+      actorUserId,
+    });
+  }
+}

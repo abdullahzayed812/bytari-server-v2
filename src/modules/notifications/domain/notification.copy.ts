@@ -284,6 +284,15 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
   CLINIC_APPOINTMENT_COMPLETED: { title: 'اكتمل الموعد', body: 'تم تسجيل موعدك كمكتمل.' },
   CLINIC_APPOINTMENT_CREATED: { title: 'موعد جديد', body: 'حددت العيادة موعدًا لحيوانك.' },
   CLINIC_APPOINTMENT_REMINDER: { title: 'تذكير بموعد', body: 'لديك موعد قادم في العيادة.' },
+  // Clinic Dashboard V36 — breeders / fields
+  CLINIC_LINK_REQUESTED: {
+    title: 'طلب ربط من عيادة',
+    body: 'طلبت عيادة إضافتك إلى سجلاتها. يمكنك القبول أو الرفض.',
+  },
+  CLINIC_LINK_ACCEPTED: { title: 'تم قبول الربط', body: 'تم قبول طلب الربط مع العيادة.' },
+  CLINIC_LINK_DECLINED: { title: 'تم رفض الربط', body: 'تم رفض طلب الربط مع العيادة.' },
+  CLINIC_CLIENT_LEFT: { title: 'مغادرة العيادة', body: 'غادر أحد المربين أو الحقول العيادة.' },
+  CLINIC_RECORD_SHARED: { title: 'سجل جديد من العيادة', body: 'شاركت العيادة سجلًا جديدًا معك.' },
   VACCINATION_ADDED: { title: 'تم إضافة تطعيم جديد', body: 'أضافت العيادة تطعيمًا لحيوانك.' },
   VACCINATION_DUE: { title: 'تذكير بالتطعيم', body: 'حان موعد تطعيم حيوانك.' },
   REMINDER_ADDED: { title: 'تم إضافة تذكير جديد', body: 'أضافت العيادة تذكيرًا لحيوانك.' },

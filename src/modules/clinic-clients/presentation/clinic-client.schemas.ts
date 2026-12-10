@@ -1,0 +1,125 @@
+import { z } from 'zod';
+import { paginationQuerySchema } from '../../../shared/http/pagination.js';
+import {
+  CLINIC_CLIENT_KINDS,
+  CLINIC_CLIENT_SECTION_KEYS,
+  SECTION_SETTINGS_SCOPES,
+} from '../domain/clinic-client.constants.js';
+
+export const organizationIdParamSchema = z.object({ organizationId: z.string().uuid() });
+export const clientParamsSchema = organizationIdParamSchema.extend({
+  clientId: z.string().uuid(),
+});
+export const relationIdParamSchema = z.object({ relationId: z.string().uuid() });
+
+const booleanQuery = z
+  .enum(['true', 'false'])
+  .optional()
+  .transform((v) => v === 'true');
+
+export const listClientsQuerySchema = paginationQuerySchema.extend({
+  kind: z.enum(CLINIC_CLIENT_KINDS),
+  archived: booleanQuery,
+  search: z.string().trim().max(120).optional(),
+});
+export type ListClientsQuery = z.infer<typeof listClientsQuerySchema>;
+
+const name = z.string().trim().min(1).max(120);
+const phone = z.string().trim().min(5).max(32);
+const address = z.string().trim().min(1).max(200);
+const animalTypes = z.string().trim().min(1).max(120);
+const clinicNote = z.string().trim().max(500).nullable();
+
+export const createBreederBodySchema = z
+  .object({ displayName: name, phone, address, animalTypes, clinicNote: clinicNote.optional() })
+  .strict();
+export type CreateBreederBody = z.infer<typeof createBreederBodySchema>;
+
+export const updateClientBodySchema = z
+  .object({
+    displayName: name.optional(),
+    phone: phone.optional(),
+    address: address.optional(),
+    animalTypes: animalTypes.optional(),
+    clinicNote: clinicNote.optional(),
+  })
+  .strict();
+export type UpdateClientBody = z.infer<typeof updateClientBodySchema>;
+
+export const accountLookupBodySchema = z
+  .object({ query: z.string().trim().min(3).max(254) })
+  .strict();
+export type AccountLookupBody = z.infer<typeof accountLookupBodySchema>;
+
+export const farmLookupBodySchema = z
+  .object({ farmCode: z.string().trim().min(4).max(32) })
+  .strict();
+export type FarmLookupBody = z.infer<typeof farmLookupBodySchema>;
+
+export const breederLinkBodySchema = z
+  .object({ userId: z.string().uuid(), clientId: z.string().uuid().optional() })
+  .strict();
+export type BreederLinkBody = z.infer<typeof breederLinkBodySchema>;
+
+export const fieldLinkBodySchema = z
+  .object({ farmCode: z.string().trim().min(4).max(32), clinicNote: clinicNote.optional() })
+  .strict();
+export type FieldLinkBody = z.infer<typeof fieldLinkBodySchema>;
+
+const sectionSchema = z
+  .object({
+    key: z.enum(CLINIC_CLIENT_SECTION_KEYS),
+    active: z.boolean(),
+    quick: z.boolean(),
+    shared: z.boolean(),
+  })
+  .strict();
+
+export const sectionsQuerySchema = z.object({ kind: z.enum(CLINIC_CLIENT_KINDS) });
+export type SectionsQuery = z.infer<typeof sectionsQuerySchema>;
+
+export const saveSectionsBodySchema = z
+  .object({
+    kind: z.enum(CLINIC_CLIENT_KINDS),
+    clientId: z.string().uuid().optional(),
+    scope: z.enum(SECTION_SETTINGS_SCOPES),
+    sections: z.array(sectionSchema).max(CLINIC_CLIENT_SECTION_KEYS.length),
+  })
+  .strict();
+export type SaveSectionsBody = z.infer<typeof saveSectionsBodySchema>;
+
+const filename = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .refine(
+    (v) => !v.includes('/') && !v.includes('\\'),
+    'filename must not contain path separators',
+  );
+
+export const photoUploadUrlBodySchema = z
+  .object({
+    filename,
+    mimeType: z.string().trim().min(1).max(255),
+    size: z.number().int().positive(),
+  })
+  .strict();
+export type PhotoUploadUrlBody = z.infer<typeof photoUploadUrlBodySchema>;
+
+export const setPhotoBodySchema = z
+  .object({
+    storageKey: z.string().trim().min(1).max(1024).nullable(),
+    mimeType: z.string().trim().min(1).max(255).optional(),
+  })
+  .strict();
+export type SetPhotoBody = z.infer<typeof setPhotoBodySchema>;
+
+export const myRelationsQuerySchema = z.object({
+  kind: z.enum(CLINIC_CLIENT_KINDS),
+  farmId: z.string().uuid().optional(),
+});
+export type MyRelationsQuery = z.infer<typeof myRelationsQuerySchema>;
+
+export const respondBodySchema = z.object({ accept: z.boolean() }).strict();
+export type RespondBody = z.infer<typeof respondBodySchema>;

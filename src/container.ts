@@ -54,6 +54,10 @@ import { PublicationInteractionService } from './modules/animals/application/pub
 import { AnimalTransferRequestService } from './modules/animals/application/animal-transfer-request.service.js';
 import { ClinicAppointmentRepository } from './modules/clinic-appointments/infrastructure/clinic-appointment.repository.js';
 import { ClinicAppointmentService } from './modules/clinic-appointments/application/clinic-appointment.service.js';
+import { ClinicClientRepository } from './modules/clinic-clients/infrastructure/clinic-client.repository.js';
+import { ClinicClientService } from './modules/clinic-clients/application/clinic-client.service.js';
+import { ClinicRecordRepository } from './modules/clinic-clients/infrastructure/clinic-record.repository.js';
+import { ClinicRecordService } from './modules/clinic-clients/application/clinic-record.service.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -336,6 +340,10 @@ export interface Container {
 
   clinicAppointmentRepository: ClinicAppointmentRepository;
   clinicAppointmentService: ClinicAppointmentService;
+  clinicClientRepository: ClinicClientRepository;
+  clinicClientService: ClinicClientService;
+  clinicRecordRepository: ClinicRecordRepository;
+  clinicRecordService: ClinicRecordService;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -861,6 +869,31 @@ export function createContainer(deps: ContainerDeps): Container {
     eventBus,
     logger,
     organizationOperabilityService,
+  );
+
+  // --- Clinic Dashboard V36: breeders + fields ----------------------
+  const clinicClientRepository = new ClinicClientRepository(db);
+  const clinicClientService = new ClinicClientService(
+    db,
+    clinicClientRepository,
+    organizationRepository,
+    membershipRepository,
+    objectStorage,
+    auditService,
+    eventBus,
+    logger,
+  );
+  // … Part 2: their medical records.
+  const clinicRecordRepository = new ClinicRecordRepository(db);
+  const clinicRecordService = new ClinicRecordService(
+    db,
+    clinicRecordRepository,
+    clinicClientService,
+    authorizationService,
+    objectStorage,
+    auditService,
+    eventBus,
+    logger,
   );
 
   // --- veterinary care (Phase 5) -----------------------------
@@ -1829,6 +1862,10 @@ export function createContainer(deps: ContainerDeps): Container {
     animalTransferRequestService,
     clinicAppointmentRepository,
     clinicAppointmentService,
+    clinicClientRepository,
+    clinicClientService,
+    clinicRecordRepository,
+    clinicRecordService,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

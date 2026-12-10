@@ -138,6 +138,15 @@ export const NOTIFICATION_TYPES = [
   // Retired: medical records are clinic-private, the owner is no longer told
   // about them. Kept so historical notification rows stay valid.
   'MEDICAL_RECORD_ADDED',
+  // Clinic Dashboard V36 — breeders / fields relationships
+  /** A clinic asks the account (breeder) or the farm owner (field) to link. */
+  'CLINIC_LINK_REQUESTED',
+  /** → the clinic owner: the breeder / farm owner accepted, refused or left. */
+  'CLINIC_LINK_ACCEPTED',
+  'CLINIC_LINK_DECLINED',
+  'CLINIC_CLIENT_LEFT',
+  /** → the linked breeder / field owner: the clinic shared a record (no medical content in the push). */
+  'CLINIC_RECORD_SHARED',
   // admin
   'ADMIN_ANNOUNCEMENT',
   // organization → its followers (Veterinary Office Dashboard "إرسال رسالة للمتابعين")

@@ -156,6 +156,52 @@ export class NotificationPolicy {
           key: `${event.name}:${str(p.requestId)}`,
         });
 
+      // --- Clinic Dashboard V36: breeders / fields ---
+      case 'clinic.client.link.requested':
+        return this.toUser('CLINIC_LINK_REQUESTED', str(p.targetUserId), {
+          organizationId: str(p.organizationId),
+          relationId: str(p.relationId),
+          kind: str(p.kind),
+          // A field invitation opens the right farm in "عيادات الحقل".
+          ...(p.farmOrganizationId ? { farmOrganizationId: str(p.farmOrganizationId) } : {}),
+          entityType: 'CLINIC_CLIENT',
+          entityId: str(p.relationId),
+          key: `${event.name}:${str(p.relationId)}:${event.occurredAt.toISOString()}`,
+        });
+      case 'clinic.client.link.accepted':
+      case 'clinic.client.link.declined':
+      case 'clinic.client.left':
+        return this.toUser(
+          event.name === 'clinic.client.left'
+            ? 'CLINIC_CLIENT_LEFT'
+            : event.name === 'clinic.client.link.accepted'
+              ? 'CLINIC_LINK_ACCEPTED'
+              : 'CLINIC_LINK_DECLINED',
+          str(p.ownerUserId),
+          {
+            organizationId: str(p.organizationId),
+            relationId: str(p.relationId),
+            kind: str(p.kind),
+            entityType: 'CLINIC_CLIENT',
+            entityId: str(p.relationId),
+            key: `${event.name}:${str(p.relationId)}:${event.occurredAt.toISOString()}`,
+          },
+        );
+
+      // Part 2: a record became visible to the linked client. Ids + the
+      // section key only (to open the right section) — never the content.
+      case 'clinic.client.record.shared':
+        return this.toUser('CLINIC_RECORD_SHARED', str(p.targetUserId), {
+          organizationId: str(p.organizationId),
+          relationId: str(p.relationId),
+          kind: str(p.kind),
+          section: str(p.section),
+          ...(p.farmOrganizationId ? { farmOrganizationId: str(p.farmOrganizationId) } : {}),
+          entityType: 'CLINIC_CLIENT',
+          entityId: str(p.relationId),
+          key: `${event.name}:${str(p.recordId)}`,
+        });
+
       // --- clinic appointments (Pet Owner ↔ Clinic booking) ---
       case 'clinic.appointment.requested':
         return this.clinicAppointmentToClinic('CLINIC_APPOINTMENT_REQUESTED', event.name, p);
