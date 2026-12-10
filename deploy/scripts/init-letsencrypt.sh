@@ -34,7 +34,7 @@ case "${1:-}" in
     [[ -n "$email" ]] || { echo "init-letsencrypt: set LETSENCRYPT_EMAIL in .env" >&2; exit 1; }
     staging=()
     [[ "${2:-}" == "--staging" ]] && staging=(--staging)
-    "${COMPOSE[@]}" ps --status running --services | grep -qx nginx \
+    grep -qx nginx <<< "$("${COMPOSE[@]}" ps --status running --services)" \
       || { echo "init-letsencrypt: nginx is not running — deploy first" >&2; exit 1; }
 
     domain_args=()

@@ -105,7 +105,7 @@ STEP="verify dump"
 
 STEP="upload to $REMOTE"
 rclone copy "$DUMP" "$REMOTE/db/" --retries 5 --low-level-retries 10
-rclone lsf "$REMOTE/db/" --include "$(basename "$DUMP")" | grep -qx "$(basename "$DUMP")"
+grep -qx "$(basename "$DUMP")" <<< "$(rclone lsf "$REMOTE/db/" --include "$(basename "$DUMP")")"
 
 STEP="remote retention (${RETENTION_DAYS}d)"
 rclone delete "$REMOTE/db/" --include 'bytari-*.dump' --min-age "${RETENTION_DAYS}d" \

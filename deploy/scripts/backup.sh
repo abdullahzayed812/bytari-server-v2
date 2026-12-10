@@ -19,7 +19,7 @@ chmod 700 backups
 ts="$(date -u +%Y%m%dT%H%M%SZ)"
 out="backups/bytari-${ts}${LABEL:+-$LABEL}.dump"
 
-if ! "${COMPOSE[@]}" ps --status running --services | grep -qx db; then
+if ! grep -qx db <<< "$("${COMPOSE[@]}" ps --status running --services)"; then
   echo "backup: db service is not running — nothing to back up" >&2
   exit 2
 fi
