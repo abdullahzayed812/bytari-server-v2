@@ -200,9 +200,7 @@ export class ClinicClientRepository {
   }
 
   /** Non-archived counts per kind — the dashboard info card. */
-  async countActive(
-    organizationId: string,
-  ): Promise<{
+  async countActive(organizationId: string): Promise<{
     breeders: number;
     fields: number;
     customers: number;
