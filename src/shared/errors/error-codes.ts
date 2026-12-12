@@ -183,7 +183,8 @@ export const ErrorCode = {
   /**
    * `DELETE /admin/organizations/:id/permanent` refused (409). `details[0].rule`
    * is `TYPE_NOT_PURGEABLE`, `NOT_DELETED`, `HOLDS_PET_OWNER_RECORDS` or
-   * `HOLDS_CLINIC_RELATIONSHIPS` (a farm clinics keep as a field).
+   * `HOLDS_CLINIC_RELATIONSHIPS` (a farm clinics keep as a field) or
+   * `HOLDS_FINANCIAL_LEDGER` (client account entries are never erased).
    */
   ORGANIZATION_PURGE_BLOCKED: 'ORGANIZATION_PURGE_BLOCKED',
 
@@ -290,6 +291,18 @@ export const ErrorCode = {
   CLINIC_RECORD_VERSION_CONFLICT: 'CLINIC_RECORD_VERSION_CONFLICT',
   /** The herd link does not point at one of this client's own "animals" records. */
   CLINIC_RECORD_ANIMAL_INVALID: 'CLINIC_RECORD_ANIMAL_INVALID',
+
+  // --- Client accounts, debt ledger & collections ---
+  /** A payment larger than the outstanding balance (the design: "لا يتجاوز الدين الحالي"). */
+  CLIENT_ACCOUNT_OVERPAYMENT: 'CLIENT_ACCOUNT_OVERPAYMENT',
+  /** The relationship takes no new debt (archived, left, or a field invitation never accepted). */
+  CLIENT_ACCOUNT_CLOSED: 'CLIENT_ACCOUNT_CLOSED',
+  /** The entry was already reversed, or is itself a reversal. */
+  CLIENT_ACCOUNT_ALREADY_REVERSED: 'CLIENT_ACCOUNT_ALREADY_REVERSED',
+  /** Reversing this charge would make the balance negative — reverse the payments first. */
+  CLIENT_ACCOUNT_REVERSAL_BLOCKED: 'CLIENT_ACCOUNT_REVERSAL_BLOCKED',
+  /** The idempotency `requestId` was already used for a different operation. */
+  CLIENT_ACCOUNT_REQUEST_REUSED: 'CLIENT_ACCOUNT_REQUEST_REUSED',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

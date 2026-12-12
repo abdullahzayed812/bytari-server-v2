@@ -293,6 +293,17 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
   CLINIC_LINK_DECLINED: { title: 'تم رفض الربط', body: 'تم رفض طلب الربط مع العيادة.' },
   CLINIC_CLIENT_LEFT: { title: 'مغادرة العيادة', body: 'غادر أحد المربين أو الحقول العيادة.' },
   CLINIC_RECORD_SHARED: { title: 'سجل جديد من العيادة', body: 'شاركت العيادة سجلًا جديدًا معك.' },
+  OFFICE_LINK_REQUESTED: {
+    title: 'طلب ربط من مكتب بيطري',
+    body: 'طلب مكتب بيطري ربط ملفك لديه بحسابك. يمكنك القبول أو الرفض.',
+  },
+  OFFICE_LINK_ACCEPTED: { title: 'تم قبول الربط', body: 'قبل الزبون ربط ملفه بحسابه.' },
+  OFFICE_LINK_DECLINED: { title: 'تم رفض الربط', body: 'رفض الزبون طلب الربط.' },
+  OFFICE_CUSTOMER_LEFT: { title: 'مغادرة زبون', body: 'غادر أحد الزبائن المكتب.' },
+  CLIENT_ACCOUNT_UPDATED: {
+    title: 'تحديث في حسابك',
+    body: 'سُجّلت حركة جديدة في حسابك. افتح الديون لعرض التفاصيل.',
+  },
   VACCINATION_ADDED: { title: 'تم إضافة تطعيم جديد', body: 'أضافت العيادة تطعيمًا لحيوانك.' },
   VACCINATION_DUE: { title: 'تذكير بالتطعيم', body: 'حان موعد تطعيم حيوانك.' },
   REMINDER_ADDED: { title: 'تم إضافة تذكير جديد', body: 'أضافت العيادة تذكيرًا لحيوانك.' },

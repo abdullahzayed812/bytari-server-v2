@@ -58,6 +58,8 @@ import { ClinicClientRepository } from './modules/clinic-clients/infrastructure/
 import { ClinicClientService } from './modules/clinic-clients/application/clinic-client.service.js';
 import { ClinicRecordRepository } from './modules/clinic-clients/infrastructure/clinic-record.repository.js';
 import { ClinicRecordService } from './modules/clinic-clients/application/clinic-record.service.js';
+import { ClientAccountRepository } from './modules/client-accounts/infrastructure/client-account.repository.js';
+import { ClientAccountService } from './modules/client-accounts/application/client-account.service.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -344,6 +346,8 @@ export interface Container {
   clinicClientService: ClinicClientService;
   clinicRecordRepository: ClinicRecordRepository;
   clinicRecordService: ClinicRecordService;
+  clientAccountRepository: ClientAccountRepository;
+  clientAccountService: ClientAccountService;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -891,6 +895,16 @@ export function createContainer(deps: ContainerDeps): Container {
     clinicClientService,
     authorizationService,
     objectStorage,
+    auditService,
+    eventBus,
+    logger,
+  );
+  // … client accounts, debt ledger & collections (clinics + offices).
+  const clientAccountRepository = new ClientAccountRepository(db);
+  const clientAccountService = new ClientAccountService(
+    db,
+    clientAccountRepository,
+    clinicClientService,
     auditService,
     eventBus,
     logger,
@@ -1866,6 +1880,8 @@ export function createContainer(deps: ContainerDeps): Container {
     clinicClientService,
     clinicRecordRepository,
     clinicRecordService,
+    clientAccountRepository,
+    clientAccountService,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

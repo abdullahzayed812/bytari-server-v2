@@ -158,25 +158,36 @@ export class NotificationPolicy {
 
       // --- Clinic Dashboard V36: breeders / fields ---
       case 'clinic.client.link.requested':
-        return this.toUser('CLINIC_LINK_REQUESTED', str(p.targetUserId), {
-          organizationId: str(p.organizationId),
-          relationId: str(p.relationId),
-          kind: str(p.kind),
-          // A field invitation opens the right farm in "عيادات الحقل".
-          ...(p.farmOrganizationId ? { farmOrganizationId: str(p.farmOrganizationId) } : {}),
-          entityType: 'CLINIC_CLIENT',
-          entityId: str(p.relationId),
-          key: `${event.name}:${str(p.relationId)}:${event.occurredAt.toISOString()}`,
-        });
+        return this.toUser(
+          str(p.kind) === 'CUSTOMER' ? 'OFFICE_LINK_REQUESTED' : 'CLINIC_LINK_REQUESTED',
+          str(p.targetUserId),
+          {
+            organizationId: str(p.organizationId),
+            relationId: str(p.relationId),
+            kind: str(p.kind),
+            // A field invitation opens the right farm in "عيادات الحقل".
+            ...(p.farmOrganizationId ? { farmOrganizationId: str(p.farmOrganizationId) } : {}),
+            entityType: 'CLINIC_CLIENT',
+            entityId: str(p.relationId),
+            key: `${event.name}:${str(p.relationId)}:${event.occurredAt.toISOString()}`,
+          },
+        );
       case 'clinic.client.link.accepted':
       case 'clinic.client.link.declined':
-      case 'clinic.client.left':
+      case 'clinic.client.left': {
+        const office = str(p.kind) === 'CUSTOMER';
         return this.toUser(
           event.name === 'clinic.client.left'
-            ? 'CLINIC_CLIENT_LEFT'
+            ? office
+              ? 'OFFICE_CUSTOMER_LEFT'
+              : 'CLINIC_CLIENT_LEFT'
             : event.name === 'clinic.client.link.accepted'
-              ? 'CLINIC_LINK_ACCEPTED'
-              : 'CLINIC_LINK_DECLINED',
+              ? office
+                ? 'OFFICE_LINK_ACCEPTED'
+                : 'CLINIC_LINK_ACCEPTED'
+              : office
+                ? 'OFFICE_LINK_DECLINED'
+                : 'CLINIC_LINK_DECLINED',
           str(p.ownerUserId),
           {
             organizationId: str(p.organizationId),
@@ -187,6 +198,21 @@ export class NotificationPolicy {
             key: `${event.name}:${str(p.relationId)}:${event.occurredAt.toISOString()}`,
           },
         );
+      }
+
+      // Client accounts: an entry posted to an account the linked client can see.
+      // Ids only (opens "الديون") — never the amount or the description.
+      case 'client.account.entry.posted':
+        return this.toUser('CLIENT_ACCOUNT_UPDATED', str(p.targetUserId), {
+          organizationId: str(p.organizationId),
+          relationId: str(p.relationId),
+          kind: str(p.kind),
+          section: 'debt',
+          ...(p.farmOrganizationId ? { farmOrganizationId: str(p.farmOrganizationId) } : {}),
+          entityType: 'CLINIC_CLIENT',
+          entityId: str(p.relationId),
+          key: `${event.name}:${str(p.entryId)}`,
+        });
 
       // Part 2: a record became visible to the linked client. Ids + the
       // section key only (to open the right section) — never the content.

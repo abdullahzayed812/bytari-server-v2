@@ -14,7 +14,11 @@ export const PURGEABLE_ORGANIZATION_TYPES = ['CLINIC', 'VETERINARY_OFFICE', 'FAR
 
 /** Why `DELETE /admin/organizations/:id/permanent` refused — `details[0].rule` of a 409. */
 export type OrganizationPurgeBlockRule =
-  'TYPE_NOT_PURGEABLE' | 'NOT_DELETED' | 'HOLDS_PET_OWNER_RECORDS' | 'HOLDS_CLINIC_RELATIONSHIPS';
+  | 'TYPE_NOT_PURGEABLE'
+  | 'NOT_DELETED'
+  | 'HOLDS_PET_OWNER_RECORDS'
+  | 'HOLDS_CLINIC_RELATIONSHIPS'
+  | 'HOLDS_FINANCIAL_LEDGER';
 
 export interface OrganizationPurgeResult {
   id: string;
@@ -54,7 +58,10 @@ const OWNED_RESTRICT_TABLES = [
   'veterinary_office_products',
   'veterinary_store_products',
   // Clinic Dashboard V36 — a clinic's own breeders / fields (records first).
+  // `client_accounts` is always empty here: an organization with ledger
+  // entries is never purged (HOLDS_FINANCIAL_LEDGER below).
   'clinic_client_records',
+  'client_accounts',
   'clinic_clients',
 ] as const;
 
@@ -182,6 +189,21 @@ export class OrganizationPurgeService {
         this.blocked(
           'HOLDS_CLINIC_RELATIONSHIPS',
           `Clinics keep this farm as a field (${links}) — it stays deleted (hidden) instead`,
+        );
+      }
+
+      // Financial history (debts, payments, corrections) is append-only and
+      // never erased: an organization that keeps client accounts stays
+      // soft-deleted (hidden) instead.
+      const ledgerRow = (await tx('client_account_entries')
+        .where('organization_id', id)
+        .count<{ count: string }>({ count: '*' })
+        .first()) as { count: string } | undefined;
+      const ledger = Number(ledgerRow?.count ?? 0);
+      if (ledger > 0) {
+        this.blocked(
+          'HOLDS_FINANCIAL_LEDGER',
+          `The organization holds client account entries (${ledger}) — they are retained, so it stays deleted (hidden) instead`,
         );
       }
 

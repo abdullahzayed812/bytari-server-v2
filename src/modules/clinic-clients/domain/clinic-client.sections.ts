@@ -3,6 +3,7 @@ import {
   LOCKED_SECTIONS,
   MAX_QUICK_SECTIONS,
   OWNER_ONLY_SECTIONS,
+  UNAVAILABLE_SECTIONS,
   type ClinicClientKind,
   type ClinicClientSectionKey,
 } from './clinic-client.constants.js';
@@ -25,11 +26,15 @@ const KEY_SET: ReadonlySet<string> = new Set(CLINIC_CLIENT_SECTION_KEYS);
 
 /** Design defaults: everything active, the first four are shortcuts, shared unless locked. */
 export function defaultSections(kind: ClinicClientKind): SectionSetting[] {
-  return CLINIC_CLIENT_SECTION_KEYS.map((key, i) => ({
+  const available = CLINIC_CLIENT_SECTION_KEYS.filter((k) => !UNAVAILABLE_SECTIONS[kind].has(k));
+  const firstQuick = available
+    .filter((k) => !OWNER_ONLY_SECTIONS.has(k))
+    .slice(0, MAX_QUICK_SECTIONS);
+  return CLINIC_CLIENT_SECTION_KEYS.map((key) => ({
     key,
-    active: true,
-    quick: i < MAX_QUICK_SECTIONS && !OWNER_ONLY_SECTIONS.has(key),
-    shared: !LOCKED_SECTIONS[kind].has(key),
+    active: !UNAVAILABLE_SECTIONS[kind].has(key),
+    quick: firstQuick.includes(key),
+    shared: !LOCKED_SECTIONS[kind].has(key) && !UNAVAILABLE_SECTIONS[kind].has(key),
   }));
 }
 
@@ -64,6 +69,10 @@ export function normalizeSections(kind: ClinicClientKind, input: unknown): Secti
   let quickCount = 0;
   for (const s of out) {
     if (LOCKED_SECTIONS[kind].has(s.key)) s.shared = false;
+    if (UNAVAILABLE_SECTIONS[kind].has(s.key)) {
+      s.active = false;
+      s.shared = false;
+    }
     if (OWNER_ONLY_SECTIONS.has(s.key)) {
       s.active = true;
       s.quick = false;

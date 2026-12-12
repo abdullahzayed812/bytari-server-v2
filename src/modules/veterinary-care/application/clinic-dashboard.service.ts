@@ -59,6 +59,11 @@ export interface ClinicDashboardPermissions {
   canRequestClientLabs: boolean;
   canEnterClientLabResults: boolean;
   canViewClientNotes: boolean;
+  /** Client accounts & debt ledger (`client.account.*`). */
+  canViewAccounts: boolean;
+  canChargeAccounts: boolean;
+  canRecordPayments: boolean;
+  canReverseEntries: boolean;
 }
 
 const PERMISSION_KEYS: Record<keyof ClinicDashboardPermissions, string> = {
@@ -92,6 +97,10 @@ const PERMISSION_KEYS: Record<keyof ClinicDashboardPermissions, string> = {
   canRequestClientLabs: 'clinic.medical.lab.request',
   canEnterClientLabResults: 'clinic.medical.lab.result',
   canViewClientNotes: 'clinic.medical.notes.read',
+  canViewAccounts: 'client.account.read',
+  canChargeAccounts: 'client.account.charge',
+  canRecordPayments: 'client.account.payment',
+  canReverseEntries: 'client.account.reverse',
 };
 
 /**

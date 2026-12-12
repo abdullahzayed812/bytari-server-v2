@@ -10,6 +10,7 @@ export {
   createMyClinicRelationsRouter,
   createOrgClinicClientRouter,
 } from './presentation/clinic-client.routes.js';
+export { createOfficeCustomerRouter } from './presentation/office-customer.routes.js';
 export * from './domain/clinic-record.constants.js';
 export * from './domain/clinic-record.types.js';
 export { ClinicRecordRepository } from './infrastructure/clinic-record.repository.js';

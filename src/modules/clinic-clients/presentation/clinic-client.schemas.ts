@@ -3,6 +3,8 @@ import { paginationQuerySchema } from '../../../shared/http/pagination.js';
 import {
   CLINIC_CLIENT_KINDS,
   CLINIC_CLIENT_SECTION_KEYS,
+  CLIENT_KINDS,
+  OFFICE_CUSTOMER_TYPES,
   SECTION_SETTINGS_SCOPES,
 } from '../domain/clinic-client.constants.js';
 
@@ -116,10 +118,50 @@ export const setPhotoBodySchema = z
 export type SetPhotoBody = z.infer<typeof setPhotoBodySchema>;
 
 export const myRelationsQuerySchema = z.object({
-  kind: z.enum(CLINIC_CLIENT_KINDS),
+  kind: z.enum(CLIENT_KINDS),
   farmId: z.string().uuid().optional(),
 });
 export type MyRelationsQuery = z.infer<typeof myRelationsQuerySchema>;
 
 export const respondBodySchema = z.object({ accept: z.boolean() }).strict();
 export type RespondBody = z.infer<typeof respondBodySchema>;
+
+// --- Veterinary Office Dashboard V47 — customers ("الزبائن") -----------------
+
+export const listCustomersQuerySchema = paginationQuerySchema.extend({
+  archived: booleanQuery,
+  search: z.string().trim().max(120).optional(),
+});
+export type ListCustomersQuery = z.infer<typeof listCustomersQuerySchema>;
+
+/** Optional trimmed text; empty → null. */
+const optionalText = (max: number): z.ZodType<string | null, z.ZodTypeDef, unknown> =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v ? v : null));
+
+export const createCustomerBodySchema = z
+  .object({
+    displayName: name,
+    customerType: z.enum(OFFICE_CUSTOMER_TYPES),
+    phone: optionalText(32),
+    address: optionalText(200),
+    clinicNote: clinicNote.optional(),
+  })
+  .strict();
+export type CreateCustomerBody = z.infer<typeof createCustomerBodySchema>;
+
+export const updateCustomerBodySchema = z
+  .object({
+    displayName: name.optional(),
+    customerType: z.enum(OFFICE_CUSTOMER_TYPES).optional(),
+    phone: z.string().trim().max(32).nullable().optional(),
+    address: z.string().trim().max(200).nullable().optional(),
+    clinicNote: clinicNote.optional(),
+  })
+  .strict();
+export type UpdateCustomerBody = z.infer<typeof updateCustomerBodySchema>;

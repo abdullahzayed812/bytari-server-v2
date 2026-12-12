@@ -25,6 +25,7 @@ export interface ClinicClientInsert {
   phone: string | null;
   address: string | null;
   animalTypes: string | null;
+  customerType?: string | null;
   clinicNote: string | null;
   linkedUserId: string | null;
   farmOrganizationId: string | null;
@@ -38,6 +39,7 @@ export interface ClinicClientPatch {
   phone?: string | null;
   address?: string | null;
   animalTypes?: string | null;
+  customerType?: string | null;
   clinicNote?: string | null;
   photoKey?: string | null;
   linkedUserId?: string | null;
@@ -60,6 +62,7 @@ const PATCH_COLUMNS: Record<keyof ClinicClientPatch, string> = {
   phone: 'phone',
   address: 'address',
   animalTypes: 'animal_types',
+  customerType: 'customer_type',
   clinicNote: 'clinic_note',
   photoKey: 'photo_key',
   linkedUserId: 'linked_user_id',
@@ -96,6 +99,7 @@ export class ClinicClientRepository {
         phone: input.phone,
         address: input.address,
         animal_types: input.animalTypes,
+        customer_type: input.customerType ?? null,
         clinic_note: input.clinicNote,
         linked_user_id: input.linkedUserId,
         farm_organization_id: input.farmOrganizationId,
@@ -177,6 +181,7 @@ export class ClinicClientRepository {
         'cc.phone',
         'cc.address',
         'cc.animal_types',
+        'cc.customer_type',
         'fo.name',
         'fd.public_code',
         'fd.contact_phone',
@@ -195,7 +200,24 @@ export class ClinicClientRepository {
   }
 
   /** Non-archived counts per kind — the dashboard info card. */
-  async countActive(organizationId: string): Promise<{ breeders: number; fields: number }> {
+  async countActive(
+    organizationId: string,
+  ): Promise<{
+    breeders: number;
+    fields: number;
+    customers: number;
+    linkedCustomers: number;
+    archivedCustomers: number;
+  }> {
+    const extra = (await this.db(TABLE)
+      .where({ organization_id: organizationId, kind: 'CUSTOMER' })
+      .select(
+        this.db.raw(
+          `count(*) FILTER (WHERE archived_at IS NULL AND link_status = 'LINKED')::int AS linked`,
+        ),
+        this.db.raw('count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived'),
+      )
+      .first()) as { linked: number; archived: number } | undefined;
     const rows = await this.db(TABLE)
       .where({ organization_id: organizationId })
       .whereNull('archived_at')
@@ -203,13 +225,22 @@ export class ClinicClientRepository {
       .select('kind')
       .count<{ kind: string; count: string }[]>('* as count');
     const by = new Map(rows.map((r) => [r.kind, Number(r.count)]));
-    return { breeders: by.get('BREEDER') ?? 0, fields: by.get('FIELD') ?? 0 };
+    return {
+      breeders: by.get('BREEDER') ?? 0,
+      fields: by.get('FIELD') ?? 0,
+      customers: by.get('CUSTOMER') ?? 0,
+      linkedCustomers: Number(extra?.linked ?? 0),
+      archivedCustomers: Number(extra?.archived ?? 0),
+    };
   }
 
-  /** Every relationship the user is (or was) the account of, for BREEDER viewers. */
-  async listForUser(userId: string): Promise<ClinicClient[]> {
+  /** Every relationship the user is (or was) the account of (BREEDER / CUSTOMER viewers). */
+  async listForUser(
+    userId: string,
+    kind: 'BREEDER' | 'CUSTOMER' = 'BREEDER',
+  ): Promise<ClinicClient[]> {
     const rows = await this.db(TABLE)
-      .where({ linked_user_id: userId, kind: 'BREEDER' })
+      .where({ linked_user_id: userId, kind })
       .whereIn('link_status', ['PENDING', 'LINKED', 'LEFT'])
       .orderBy('created_at', 'desc');
     return (rows as ClinicClientRow[]).map(toClinicClient);
@@ -374,6 +405,7 @@ export class ClinicClientRepository {
       {
         id: string;
         name: string;
+        type: string;
         address: string | null;
         phone: string | null;
         logoKey: string | null;
@@ -381,21 +413,38 @@ export class ClinicClientRepository {
     >
   > {
     if (ids.length === 0) return new Map();
+    // A clinic's or (CUSTOMER relations) a veterinary office's directory data.
     const rows = await this.db('organizations as o')
       .leftJoin('clinic_details as cd', 'cd.organization_id', 'o.id')
+      .leftJoin('veterinary_office_details as vd', 'vd.organization_id', 'o.id')
       .whereIn('o.id', ids)
-      .select('o.id', 'o.name', 'cd.address', 'cd.phone', 'cd.logo_key');
+      .select(
+        'o.id',
+        'o.name',
+        'o.type',
+        this.db.raw('COALESCE(cd.address, vd.address) AS address'),
+        this.db.raw('COALESCE(cd.phone, vd.phone) AS phone'),
+        this.db.raw('COALESCE(cd.logo_key, vd.logo_key) AS logo_key'),
+      );
     return new Map(
       rows.map(
         (r: {
           id: string;
           name: string;
+          type: string;
           address: string | null;
           phone: string | null;
           logo_key: string | null;
         }) => [
           r.id,
-          { id: r.id, name: r.name, address: r.address, phone: r.phone, logoKey: r.logo_key },
+          {
+            id: r.id,
+            name: r.name,
+            type: r.type,
+            address: r.address,
+            phone: r.phone,
+            logoKey: r.logo_key,
+          },
         ],
       ),
     );

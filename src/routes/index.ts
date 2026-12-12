@@ -41,7 +41,12 @@ import {
   createOrgClinicClientRouter,
   createOrgClinicRecordRouter,
   createMyClinicRecordsRouter,
+  createOfficeCustomerRouter,
 } from '../modules/clinic-clients/index.js';
+import {
+  createMyClientAccountRouter,
+  createOrgClientAccountRouter,
+} from '../modules/client-accounts/index.js';
 import {
   createAdminPoultrySupervisionRouter,
   createFarmRouter,
@@ -187,6 +192,11 @@ export function createApiRouter(c: Container): Router {
   router.use('/me/clinic-relations', createMyClinicRecordsRouter(c));
   router.use('/organizations', createOrgClinicClientRouter(c));
   router.use('/me/clinic-relations', createMyClinicRelationsRouter(c));
+  // Veterinary Office Dashboard V47 customers (same relationship model, kind CUSTOMER).
+  router.use('/organizations', createOfficeCustomerRouter(c));
+  // Client accounts & debt ledger (clinics + offices) and the client's own view.
+  router.use('/organizations', createOrgClientAccountRouter(c));
+  router.use('/me/client-accounts', createMyClientAccountRouter(c));
 
   // Clinic Dashboard: stats summary + the clinic-visible animal profile
   // (`/organizations/:organizationId/{clinic-dashboard/summary,animals/:animalId}`).

@@ -147,6 +147,15 @@ export const NOTIFICATION_TYPES = [
   'CLINIC_CLIENT_LEFT',
   /** → the linked breeder / field owner: the clinic shared a record (no medical content in the push). */
   'CLINIC_RECORD_SHARED',
+  // Veterinary Office Dashboard V47 — customers ("الزبائن")
+  /** An office asks the account to link to its customer file. */
+  'OFFICE_LINK_REQUESTED',
+  /** → the office owner: the customer accepted, refused or left. */
+  'OFFICE_LINK_ACCEPTED',
+  'OFFICE_LINK_DECLINED',
+  'OFFICE_CUSTOMER_LEFT',
+  /** → the linked client: a debt / payment / correction was posted (ids only, no amounts). */
+  'CLIENT_ACCOUNT_UPDATED',
   // admin
   'ADMIN_ANNOUNCEMENT',
   // organization → its followers (Veterinary Office Dashboard "إرسال رسالة للمتابعين")

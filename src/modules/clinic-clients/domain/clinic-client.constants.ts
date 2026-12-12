@@ -4,8 +4,27 @@
  * TypeScript sets here + Zod schemas + the Postgres CHECK constraints in
  * `20261210010000_clinic_clients` encode the same closed sets.
  */
+/** The kinds a CLINIC holds (its breeders and fields). */
 export const CLINIC_CLIENT_KINDS = ['BREEDER', 'FIELD'] as const;
-export type ClinicClientKind = (typeof CLINIC_CLIENT_KINDS)[number];
+/**
+ * Every relationship kind on the shared `clinic_clients` table. `CUSTOMER` is a
+ * VETERINARY_OFFICE's customer ("الزبائن", V47): a manual record like a
+ * breeder, optionally linked to an app account the user accepts.
+ */
+export const CLIENT_KINDS = ['BREEDER', 'FIELD', 'CUSTOMER'] as const;
+export type ClinicClientKind = (typeof CLIENT_KINDS)[number];
+/** Kinds that are a person's own record (manual, optional account link). */
+export const PERSON_KINDS: ReadonlySet<ClinicClientKind> = new Set(['BREEDER', 'CUSTOMER']);
+
+/** The design's "نوع المستخدم" of an office customer (V47 customerForm). */
+export const OFFICE_CUSTOMER_TYPES = [
+  'VETERINARIAN',
+  'FIELD_OWNER',
+  'BREEDER',
+  'VET_OFFICE',
+  'OTHER',
+] as const;
+export type OfficeCustomerType = (typeof OFFICE_CUSTOMER_TYPES)[number];
 
 /**
  * - UNLINKED  — a manual breeder with no app account (BREEDER only).
@@ -86,6 +105,30 @@ export const LOCKED_SECTIONS: Record<ClinicClientKind, ReadonlySet<ClinicClientS
     'finbill',
   ]),
   FIELD: new Set(['notes', 'finpay', 'finbill']),
+  // An office keeps no medical records ("لا سجل طبي للمبيع") and no private notes for the viewer.
+  CUSTOMER: new Set([
+    'animals',
+    'vacc',
+    'treat',
+    'exam',
+    'lab',
+    'rx',
+    'files',
+    'notes',
+    'remind',
+    'finpay',
+    'finbill',
+  ]),
+};
+
+/**
+ * Sections that do not exist for a kind at all (always inactive). An office
+ * customer's profile is the V47 `customerSections` set — no medical sections.
+ */
+export const UNAVAILABLE_SECTIONS: Record<ClinicClientKind, ReadonlySet<ClinicClientSectionKey>> = {
+  BREEDER: new Set(),
+  FIELD: new Set(),
+  CUSTOMER: new Set(['animals', 'vacc', 'treat', 'exam', 'lab', 'rx', 'files', 'remind']),
 };
 
 /** At most 4 shortcuts on the collapsed card. */

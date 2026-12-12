@@ -138,6 +138,18 @@ export const ORG_PERMISSION_KEYS = [
   'clinic.medical.lab.request',
   'clinic.medical.lab.result',
   'clinic.medical.notes.read',
+  // --- Client accounts, debt ledger & collections — CLINIC + VETERINARY_OFFICE ---
+  // One account per client relationship (breeder / field / office customer).
+  // `read` = balances, ledger, statements, the debts page; `charge` = a new
+  // debt; `payment` = a payment received; `reverse` = an audited correction
+  // (owner override / explicit supervisor grant only — no role gets it).
+  'client.account.read',
+  'client.account.charge',
+  'client.account.payment',
+  'client.account.reverse',
+  // --- Veterinary Office Dashboard V47 customers ("الزبائن") — VETERINARY_OFFICE only ---
+  'office.customer.read',
+  'office.customer.manage',
   // --- Veterinary Syndicates / Unions — SYNDICATE organizations ---
   // A syndicate (main or subordinate/branch) has NO self-service creation —
   // an ADMIN creates it directly and becomes its OWNER, then assigns
@@ -270,6 +282,13 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'clinic.medical.update': 'Edit medical records of this clinic’s breeders and fields',
   'clinic.medical.delete': 'Delete medical records of this clinic’s breeders and fields',
   'clinic.medical.treatment.manage': 'Record treatments and prescriptions for breeders and fields',
+  'client.account.read': 'View client accounts, balances, ledger entries and statements',
+  'client.account.charge': 'Record an amount a client owes (new debt)',
+  'client.account.payment': 'Record a payment received from a client',
+  'client.account.reverse': 'Reverse a posted ledger entry (audited correction; history is kept)',
+  'office.customer.read': 'View this veterinary office’s customers',
+  'office.customer.manage':
+    'Add, edit, link, archive and restore this veterinary office’s customers',
   'clinic.medical.vaccination.manage':
     'Record group vaccinations and reminders for breeders and fields',
   'clinic.medical.lab.request': 'Request laboratory tests for breeders and fields',
@@ -370,6 +389,13 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRoleKey, OrgPermissionKey[]> = {
     'clinic.medical.lab.request',
     'clinic.medical.lab.result',
     'clinic.medical.notes.read',
+    // Client accounts: take payments and record debts (never reverse) and run
+    // an office's customer list. Org-type gated by the routes.
+    'client.account.read',
+    'client.account.charge',
+    'client.account.payment',
+    'office.customer.read',
+    'office.customer.manage',
   ],
   // Farm STAFF (employees) view the batches and do the day-to-day operational
   // entry — daily records, treatments & vaccinations (health events),
@@ -427,6 +453,13 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRoleKey, OrgPermissionKey[]> = {
     'clinic.medical.lab.request',
     'clinic.medical.lab.result',
     'clinic.medical.notes.read',
+    // Client accounts: take payments and record debts (never reverse) and run
+    // an office's customer list. Org-type gated by the routes.
+    'client.account.read',
+    'client.account.charge',
+    'client.account.payment',
+    'office.customer.read',
+    'office.customer.manage',
   ],
 };
 

@@ -13,6 +13,8 @@ import type {
   AccountLookupBody,
   BreederLinkBody,
   CreateBreederBody,
+  CreateCustomerBody,
+  ListCustomersQuery,
   FarmLookupBody,
   FieldLinkBody,
   ListClientsQuery,
@@ -129,6 +131,40 @@ export class ClinicClientController {
     const { organizationId, clientId } = validatedParams<ClientParams>(req);
     const body = validatedBody<SetPhotoBody>(req);
     sendSuccess(res, await this.service.setPhoto(organizationId, clientId, body, this.actor(req)));
+  };
+
+  // --- office side (V47 customers) ------------------------------------
+  listCustomers = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    const q = validatedQuery<ListCustomersQuery>(req);
+    const { items, total } = await this.service.list(organizationId, { ...q, kind: 'CUSTOMER' });
+    sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
+  };
+
+  customerCounts = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    const c = await this.service.counts(organizationId);
+    sendSuccess(res, {
+      active: c.customers,
+      linked: c.linkedCustomers,
+      archived: c.archivedCustomers,
+    });
+  };
+
+  createCustomer = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    const body = validatedBody<CreateCustomerBody>(req);
+    sendSuccess(
+      res,
+      await this.service.createCustomer(organizationId, body, this.actor(req)),
+      StatusCodes.CREATED,
+    );
+  };
+
+  requestCustomerLink = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    const body = validatedBody<BreederLinkBody>(req);
+    sendSuccess(res, await this.service.requestCustomerLink(organizationId, body, this.actor(req)));
   };
 
   // --- client side ----------------------------------------------------

@@ -2,6 +2,7 @@ import type {
   ClinicClientArchiveReason,
   ClinicClientKind,
   ClinicClientLinkStatus,
+  OfficeCustomerType,
 } from './clinic-client.constants.js';
 import type { SectionSetting } from './clinic-client.sections.js';
 
@@ -13,6 +14,7 @@ export interface ClinicClientRow {
   phone: string | null;
   address: string | null;
   animal_types: string | null;
+  customer_type?: string | null;
   clinic_note: string | null;
   photo_key: string | null;
   linked_user_id: string | null;
@@ -40,6 +42,8 @@ export interface ClinicClient {
   phone: string | null;
   address: string | null;
   animalTypes: string | null;
+  /** CUSTOMER only — the design's "نوع المستخدم". */
+  customerType: OfficeCustomerType | null;
   clinicNote: string | null;
   photoKey: string | null;
   linkedUserId: string | null;
@@ -72,6 +76,7 @@ export function toClinicClient(row: ClinicClientRow): ClinicClient {
     phone: row.phone,
     address: row.address,
     animalTypes: row.animal_types,
+    customerType: (row.customer_type ?? null) as OfficeCustomerType | null,
     clinicNote: row.clinic_note,
     photoKey: row.photo_key,
     linkedUserId: row.linked_user_id,
@@ -116,6 +121,7 @@ export interface ClinicClientDTO {
   phone: string | null;
   address: string | null;
   animalTypes: string | null;
+  customerType: OfficeCustomerType | null;
   clinicNote: string | null;
   photoUrl: string | null;
   linkStatus: ClinicClientLinkStatus;
@@ -143,9 +149,11 @@ export interface ClientRelationDTO {
   relationId: string;
   kind: ClinicClientKind;
   linkStatus: ClinicClientLinkStatus;
+  /** The organization (a clinic, or an office for CUSTOMER relations). */
   clinic: {
     id: string;
     name: string;
+    type: string;
     address: string | null;
     phone: string | null;
     logoUrl: string | null;
@@ -175,4 +183,15 @@ export interface CreateBreederInput {
   clinicNote?: string | null;
 }
 
-export type UpdateClinicClientInput = Partial<CreateBreederInput>;
+/** V47 "إضافة زبون بدون حساب": name + type required, phone / address optional. */
+export interface CreateCustomerInput {
+  displayName: string;
+  customerType: OfficeCustomerType;
+  phone?: string | null;
+  address?: string | null;
+  clinicNote?: string | null;
+}
+
+export type UpdateClinicClientInput = Partial<CreateBreederInput> & {
+  customerType?: OfficeCustomerType;
+};

@@ -13,6 +13,7 @@ import {
   ClinicClientAuditAction,
   ClinicClientAuditEntity,
   ClinicClientEvent,
+  PERSON_KINDS,
   type ClinicClientKind,
   type SectionSettingsScope,
 } from '../domain/clinic-client.constants.js';
@@ -28,6 +29,7 @@ import type {
   ClinicClientDTO,
   ClinicClientListFilter,
   CreateBreederInput,
+  CreateCustomerInput,
   UpdateClinicClientInput,
 } from '../domain/clinic-client.types.js';
 import type {
@@ -130,7 +132,13 @@ export class ClinicClientService {
     return dto;
   }
 
-  async counts(organizationId: string): Promise<{ breeders: number; fields: number }> {
+  async counts(organizationId: string): Promise<{
+    breeders: number;
+    fields: number;
+    customers: number;
+    linkedCustomers: number;
+    archivedCustomers: number;
+  }> {
     return this.clients.countActive(organizationId);
   }
 
@@ -229,12 +237,74 @@ export class ClinicClientService {
   }
 
   /**
+   * V47 "إضافة زبون بدون حساب" — an office's manual customer (a virtual
+   * client): a persistent record usable at once, linkable to an account later.
+   */
+  async createCustomer(
+    organizationId: string,
+    input: CreateCustomerInput,
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    const created = await this.db.transaction(async (tx) => {
+      const client = await this.clients.insert(
+        {
+          organizationId,
+          kind: 'CUSTOMER',
+          displayName: input.displayName.trim(),
+          phone: input.phone?.trim() || null,
+          address: input.address?.trim() || null,
+          animalTypes: null,
+          customerType: input.customerType,
+          clinicNote: input.clinicNote?.trim() || null,
+          linkedUserId: null,
+          farmOrganizationId: null,
+          linkStatus: 'UNLINKED',
+          linkRequestedAt: null,
+          createdByUserId: actor.actorUserId,
+        },
+        tx,
+      );
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_CREATED, client, actor, {
+        manual: true,
+      });
+      return client;
+    });
+    return this.get(organizationId, created.id);
+  }
+
+  /**
    * Ask an app account to link — either an existing manual breeder
    * (`clientId`) or a new breeder created from the account. The relationship
    * stays PENDING until the user accepts in "عياداتي".
    */
   async requestBreederLink(
     organizationId: string,
+    input: { userId: string; clientId?: string },
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    return this.requestPersonLink(organizationId, 'BREEDER', input, actor);
+  }
+
+  /** The office side of the same flow ("ربط بالتطبيق"); the user accepts in "مكاتبي البيطرية". */
+  async requestCustomerLink(
+    organizationId: string,
+    input: { userId: string; clientId?: string },
+    actor: ClinicClientActor,
+  ): Promise<ClinicClientDTO> {
+    return this.requestPersonLink(organizationId, 'CUSTOMER', input, actor);
+  }
+
+  /**
+   * Linking a person's record to an account is an IDENTITY association only:
+   * the same row (and so the same financial account, ledger and records)
+   * gains a `linked_user_id`; nothing is copied, merged or re-created. It
+   * takes effect only when that user accepts (PENDING → LINKED), so nobody can
+   * be attached to — or claim — someone else's history. The (organization,
+   * account) unique index makes a second file for the same account impossible.
+   */
+  private async requestPersonLink(
+    organizationId: string,
+    kind: 'BREEDER' | 'CUSTOMER',
     input: { userId: string; clientId?: string },
     actor: ClinicClientActor,
   ): Promise<ClinicClientDTO> {
@@ -256,12 +326,13 @@ export class ClinicClientService {
             details: [{ path: 'userId', message: existing.id, rule: 'existingClientId' }],
           });
         }
+        if (existing && existing.kind !== kind) throw new NotFoundError('Client not found');
         if (existing) return this.reRequest(existing, actor, tx);
 
         if (input.clientId) {
           const target = await this.clients.findByIdForUpdate(input.clientId, tx);
-          if (!target || target.organizationId !== organizationId || target.kind !== 'BREEDER') {
-            throw new NotFoundError('Breeder not found');
+          if (!target || target.organizationId !== organizationId || target.kind !== kind) {
+            throw new NotFoundError('Client not found');
           }
           this.assertNotArchived(target);
           if (target.linkStatus !== 'UNLINKED') {
@@ -291,11 +362,12 @@ export class ClinicClientService {
         const client = await this.clients.insert(
           {
             organizationId,
-            kind: 'BREEDER',
+            kind,
             displayName: user.name,
             phone: null,
             address: null,
             animalTypes: null,
+            customerType: kind === 'CUSTOMER' ? 'OTHER' : null,
             clinicNote: null,
             linkedUserId: input.userId,
             farmOrganizationId: null,
@@ -423,11 +495,20 @@ export class ClinicClientService {
       const patch: ClinicClientPatch = {};
       if (input.clinicNote !== undefined) patch.clinicNote = input.clinicNote?.trim() || null;
       // A field's identity is the farm itself (read live) — only the clinic note is the clinic's.
-      if (c.kind === 'BREEDER') {
-        if (input.displayName !== undefined) patch.displayName = input.displayName.trim();
+      if (PERSON_KINDS.has(c.kind)) {
+        // V47: a LINKED customer's name / type come from the account ("readonly").
+        const identityLocked = c.kind === 'CUSTOMER' && c.linkStatus === 'LINKED';
+        if (input.displayName !== undefined && !identityLocked) {
+          patch.displayName = input.displayName.trim();
+        }
         if (input.phone !== undefined) patch.phone = input.phone?.trim() || null;
         if (input.address !== undefined) patch.address = input.address?.trim() || null;
-        if (input.animalTypes !== undefined) patch.animalTypes = input.animalTypes?.trim() || null;
+        if (c.kind === 'BREEDER' && input.animalTypes !== undefined) {
+          patch.animalTypes = input.animalTypes?.trim() || null;
+        }
+        if (c.kind === 'CUSTOMER' && input.customerType !== undefined && !identityLocked) {
+          patch.customerType = input.customerType;
+        }
       }
       if (Object.keys(patch).length === 0) return;
       const updated = await this.clients.update(c.id, patch, tx);
@@ -650,8 +731,8 @@ export class ClinicClientService {
     farmId?: string,
   ): Promise<ClientRelationDTO[]> {
     let rows: ClinicClient[];
-    if (kind === 'BREEDER') {
-      rows = await this.clients.listForUser(userId);
+    if (kind === 'BREEDER' || kind === 'CUSTOMER') {
+      rows = await this.clients.listForUser(userId, kind);
     } else {
       const owned = await this.clients.findOwnedFarmIds(userId);
       const farmIds = farmId ? owned.filter((id) => id === farmId) : owned;
@@ -815,7 +896,7 @@ export class ClinicClientService {
    */
   async currentClientUserId(client: ClinicClient): Promise<string | null> {
     if (client.linkStatus !== 'LINKED' || client.archivedAt) return null;
-    if (client.kind === 'BREEDER') return client.linkedUserId;
+    if (PERSON_KINDS.has(client.kind)) return client.linkedUserId;
     if (!client.farmOrganizationId) return null;
     const farms = await this.clients.findFarmsByIds([client.farmOrganizationId]);
     return farms.get(client.farmOrganizationId)?.ownerUserId ?? null;
@@ -940,7 +1021,7 @@ export class ClinicClientService {
   }
 
   private async isClientSide(userId: string, c: ClinicClient): Promise<boolean> {
-    if (c.kind === 'BREEDER') return c.linkedUserId === userId;
+    if (PERSON_KINDS.has(c.kind)) return c.linkedUserId === userId;
     if (!c.farmOrganizationId) return false;
     const farms = await this.clients.findFarmsByIds([c.farmOrganizationId]);
     return farms.get(c.farmOrganizationId)?.ownerUserId === userId;
@@ -1012,6 +1093,7 @@ export class ClinicClientService {
             : (c.phone ?? (linked ? (user?.phone ?? null) : null)),
           address: farm ? (consented ? farm.address : null) : c.address,
           animalTypes: farm ? farm.species : c.animalTypes,
+          customerType: c.customerType,
           clinicNote: c.clinicNote,
           photoUrl: await this.readUrl(farm ? (consented ? farm.imageKey : null) : c.photoKey),
           linkStatus: c.linkStatus,
@@ -1057,6 +1139,7 @@ export class ClinicClientService {
         clinic: {
           id: clinic.id,
           name: clinic.name,
+          type: clinic.type,
           address: clinic.address,
           phone: clinic.phone,
           logoUrl: await this.readUrl(clinic.logoKey),
