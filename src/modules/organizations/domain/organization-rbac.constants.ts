@@ -150,6 +150,19 @@ export const ORG_PERMISSION_KEYS = [
   // --- Veterinary Office Dashboard V47 customers ("الزبائن") — VETERINARY_OFFICE only ---
   'office.customer.read',
   'office.customer.manage',
+  // --- Inventory, sales receipts & returns — CLINIC + VETERINARY_OFFICE ---
+  // The private stock ("المواد والمخزون", separate from the public store
+  // catalogue), receipts ("بيع جديد" / "الوصولات") and returns. `cost.read` =
+  // purchase prices (management only); `stock.adjust` = a count correction;
+  // `item.delete` = permanent delete. Those three go to no role by default.
+  'inventory.item.read',
+  'inventory.item.manage',
+  'inventory.item.delete',
+  'inventory.cost.read',
+  'inventory.stock.adjust',
+  'sale.read',
+  'sale.create',
+  'sale.return',
   // --- Veterinary Syndicates / Unions — SYNDICATE organizations ---
   // A syndicate (main or subordinate/branch) has NO self-service creation —
   // an ADMIN creates it directly and becomes its OWNER, then assigns
@@ -289,6 +302,15 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'office.customer.read': 'View this veterinary office’s customers',
   'office.customer.manage':
     'Add, edit, link, archive and restore this veterinary office’s customers',
+  'inventory.item.read': 'View the organization’s private stock items',
+  'inventory.item.manage': 'Add and edit stock items, add batches, archive and restore items',
+  'inventory.item.delete':
+    'Permanently delete an archived stock item (receipts and history are kept)',
+  'inventory.cost.read': 'See and set purchase prices (cost) of stock items',
+  'inventory.stock.adjust': 'Correct the on-hand quantity of a batch',
+  'sale.read': 'View sales receipts and returns',
+  'sale.create': 'Issue a sales receipt (cash, partial or on credit)',
+  'sale.return': 'Record a return against a sales receipt',
   'clinic.medical.vaccination.manage':
     'Record group vaccinations and reminders for breeders and fields',
   'clinic.medical.lab.request': 'Request laboratory tests for breeders and fields',
@@ -396,6 +418,13 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRoleKey, OrgPermissionKey[]> = {
     'client.account.payment',
     'office.customer.read',
     'office.customer.manage',
+    // Inventory + sales: sell, return and keep stock — never the cost, a count
+    // correction or a permanent delete (owner / explicit grant).
+    'inventory.item.read',
+    'inventory.item.manage',
+    'sale.read',
+    'sale.create',
+    'sale.return',
   ],
   // Farm STAFF (employees) view the batches and do the day-to-day operational
   // entry — daily records, treatments & vaccinations (health events),
@@ -460,6 +489,13 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRoleKey, OrgPermissionKey[]> = {
     'client.account.payment',
     'office.customer.read',
     'office.customer.manage',
+    // Inventory + sales: sell, return and keep stock — never the cost, a count
+    // correction or a permanent delete (owner / explicit grant).
+    'inventory.item.read',
+    'inventory.item.manage',
+    'sale.read',
+    'sale.create',
+    'sale.return',
   ],
 };
 

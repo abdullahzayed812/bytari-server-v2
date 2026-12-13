@@ -25,6 +25,8 @@ import type {
   DebtorDTO,
   EntryDTO,
   EntryRow,
+  LedgerSource,
+  LedgerSourceType,
   OpenChargeDTO,
   OrgAccountDTO,
   StatementDTO,
@@ -425,6 +427,11 @@ export class ClientAccountService {
       async (tx, _client, account) => {
         const locked = await this.accounts.findEntry(organizationId, clientId, entryId, tx);
         if (!locked) throw new NotFoundError('Entry not found');
+        if (locked.source_type) {
+          throw new ConflictError('This entry belongs to a sales receipt; record a return', {
+            code: ErrorCode.CLIENT_ACCOUNT_ENTRY_SOURCED,
+          });
+        }
         if (locked.entry_type === 'REVERSAL' || locked.reversed_by_entry_id) {
           throw new ConflictError('This entry was already reversed or is a reversal', {
             code: ErrorCode.CLIENT_ACCOUNT_ALREADY_REVERSED,
@@ -457,6 +464,108 @@ export class ClientAccountService {
         };
       },
     );
+  }
+
+  // =====================================================================
+  // postings owned by another module (sales receipts / returns)
+  // =====================================================================
+
+  /**
+   * Post the debt of a sales receipt (CHARGE) or the debt part of a return
+   * (ADJUSTMENT credit) INSIDE the sales transaction, so the receipt, the stock
+   * and the ledger commit or fail together. The entry is marked with its
+   * source; the generic reverse refuses it. Call {@link publishSourcedEntry}
+   * after the commit.
+   */
+  async postSourcedInTx(
+    tx: Knex.Transaction,
+    organizationId: string,
+    clientId: string,
+    input: {
+      type: Extract<EntryType, 'CHARGE' | 'ADJUSTMENT'>;
+      amount: bigint;
+      entryDate: string;
+      dueDate?: string | null;
+      description: string;
+      internalNote?: string | null;
+      requestId: string;
+      source: { type: LedgerSourceType; id: string };
+    },
+    actor: ClientAccountActor,
+    authorName: string,
+  ): Promise<{ entry: EntryRow; client: ClinicClient }> {
+    return this.postInTx(
+      tx,
+      organizationId,
+      clientId,
+      input.requestId,
+      actor,
+      authorName,
+      (_tx, client, account) => {
+        if (input.type === 'CHARGE') {
+          if (!this.acceptsCharges(client)) {
+            throw new ConflictError('This client takes no new debt (archived or left)', {
+              code: ErrorCode.CLIENT_ACCOUNT_CLOSED,
+            });
+          }
+          return {
+            insert: {
+              entryType: 'CHARGE',
+              effect: 'DEBIT',
+              amount: input.amount,
+              entryDate: input.entryDate,
+              dueDate: input.dueDate ?? null,
+              description: input.description,
+              internalNote: input.internalNote ?? null,
+              reversesEntryId: null,
+            },
+            delta: { charged: input.amount, paid: 0n, adjusted: 0n },
+            audit: ClientAccountAuditAction.CHARGE_RECORDED,
+          };
+        }
+        this.assertHasLedger(client);
+        const balance = fromDb(account.balance);
+        if (input.amount > balance) {
+          throw new ConflictError('The credit exceeds the outstanding balance', {
+            code: ErrorCode.CLIENT_ACCOUNT_OVERPAYMENT,
+            details: [{ path: 'amount', message: toApi(balance), rule: 'maxBalance' }],
+          });
+        }
+        return {
+          insert: {
+            entryType: 'ADJUSTMENT',
+            effect: 'CREDIT',
+            amount: input.amount,
+            entryDate: input.entryDate,
+            description: input.description,
+            internalNote: input.internalNote ?? null,
+            reversesEntryId: null,
+          },
+          delta: { charged: 0n, paid: 0n, adjusted: input.amount },
+          audit: ClientAccountAuditAction.ADJUSTMENT_RECORDED,
+        };
+      },
+      input.source,
+    );
+  }
+
+  /** After the sales commit: the linked client's "account changed" push (ids only). */
+  async publishSourcedEntry(client: ClinicClient, entry: EntryRow): Promise<void> {
+    await this.publishPosted(client, entry);
+  }
+
+  /** Unpaid part of each charge (payments allocated oldest-first); missing → 0. */
+  async remainingOfCharges(
+    entryIds: string[],
+    tx?: Knex.Transaction,
+  ): Promise<Map<string, bigint>> {
+    return this.accounts.remainingByEntryIds(entryIds, tx);
+  }
+
+  /** Outstanding balance of a client account (0 when none). */
+  async balanceOf(organizationId: string, clientId: string): Promise<bigint> {
+    const account = await this.accounts.findAccount(organizationId, clientId);
+    return account ? fromDb(account.balance) : 0n;
   }
 
   // =====================================================================
@@ -608,55 +717,9 @@ export class ClientAccountService {
     const authorName = (await this.clients.userDisplayName(actor.actorUserId)) ?? actor.actorUserId;
     let posted: { entry: EntryRow; client: ClinicClient };
     try {
-      posted = await this.db.transaction(async (tx) => {
-        const client = await this.lockClient(organizationId, clientId, tx);
-        await this.accounts.ensureAccount(organizationId, clientId, tx);
-        const account = await this.accounts.lockAccount(organizationId, clientId, tx);
-        if (!account) throw new NotFoundError('Client not found');
-        const plan = await build(tx, client, account);
-        const entry = await this.accounts.post(
-          {
-            organizationId,
-            clientId,
-            ...plan.insert,
-            dueDate: plan.insert.dueDate ?? null,
-            requestId,
-            createdByUserId: actor.actorUserId,
-            createdByName: authorName,
-          },
-          plan.delta,
-          tx,
-        );
-        const after =
-          fromDb(account.balance) + plan.delta.charged - plan.delta.paid - plan.delta.adjusted;
-        await this.audit.record(
-          {
-            action: plan.audit,
-            entityType: ClientAccountAuditEntity.ENTRY,
-            entityId: entry.id,
-            actorUserId: actor.actorUserId,
-            // Amounts + ids only — never the description or the internal note.
-            metadata: {
-              organizationId,
-              clientId,
-              clientKind: client.kind,
-              entryType: entry.entry_type,
-              effect: entry.effect,
-              amount: toApi(fromDb(entry.amount)),
-              currency: 'IQD',
-              entryDate: entry.entry_date,
-              ...(entry.due_date ? { dueDate: entry.due_date } : {}),
-              balanceBefore: toApi(fromDb(account.balance)),
-              balanceAfter: toApi(after),
-              ...(entry.reverses_entry_id ? { reversesEntryId: entry.reverses_entry_id } : {}),
-              ...(plan.auditExtra ?? {}),
-            },
-            context: actor.context,
-          },
-          tx,
-        );
-        return { entry, client };
-      });
+      posted = await this.db.transaction((tx) =>
+        this.postInTx(tx, organizationId, clientId, requestId, actor, authorName, build),
+      );
     } catch (err) {
       // A concurrent retry of the same request won the insert.
       if (isUniqueViolation(err)) {
@@ -672,6 +735,77 @@ export class ClientAccountService {
     await this.publishPosted(posted.client, posted.entry);
     const fresh = await this.accounts.findEntry(organizationId, clientId, posted.entry.id);
     return { entry: this.toEntryDTO(fresh ?? posted.entry), created: true };
+  }
+
+  /**
+   * Post one entry INSIDE the caller's transaction: lock the relationship and
+   * the account, build + validate the plan against the locked balance, append
+   * the entry, move the projection, audit. The caller publishes after commit.
+   */
+  private async postInTx(
+    tx: Knex.Transaction,
+    organizationId: string,
+    clientId: string,
+    requestId: string,
+    actor: ClientAccountActor,
+    authorName: string,
+    build: (
+      tx: Knex.Transaction,
+      client: ClinicClient,
+      account: AccountRow,
+    ) => PostingPlan | Promise<PostingPlan>,
+    source?: LedgerSource,
+  ): Promise<{ entry: EntryRow; client: ClinicClient }> {
+    const client = await this.lockClient(organizationId, clientId, tx);
+    await this.accounts.ensureAccount(organizationId, clientId, tx);
+    const account = await this.accounts.lockAccount(organizationId, clientId, tx);
+    if (!account) throw new NotFoundError('Client not found');
+    const plan = await build(tx, client, account);
+    const entry = await this.accounts.post(
+      {
+        organizationId,
+        clientId,
+        ...plan.insert,
+        dueDate: plan.insert.dueDate ?? null,
+        requestId,
+        createdByUserId: actor.actorUserId,
+        createdByName: authorName,
+        sourceType: source?.type ?? null,
+        sourceId: source?.id ?? null,
+      },
+      plan.delta,
+      tx,
+    );
+    const after =
+      fromDb(account.balance) + plan.delta.charged - plan.delta.paid - plan.delta.adjusted;
+    await this.audit.record(
+      {
+        action: plan.audit,
+        entityType: ClientAccountAuditEntity.ENTRY,
+        entityId: entry.id,
+        actorUserId: actor.actorUserId,
+        // Amounts + ids only — never the description or the internal note.
+        metadata: {
+          organizationId,
+          clientId,
+          clientKind: client.kind,
+          entryType: entry.entry_type,
+          effect: entry.effect,
+          amount: toApi(fromDb(entry.amount)),
+          currency: 'IQD',
+          entryDate: entry.entry_date,
+          ...(entry.due_date ? { dueDate: entry.due_date } : {}),
+          balanceBefore: toApi(fromDb(account.balance)),
+          balanceAfter: toApi(after),
+          ...(entry.reverses_entry_id ? { reversesEntryId: entry.reverses_entry_id } : {}),
+          ...(plan.auditExtra ?? {}),
+          ...(source ? { sourceType: source.type, sourceId: source.id } : {}),
+        },
+        context: actor.context,
+      },
+      tx,
+    );
+    return { entry, client };
   }
 
   /** A replayed request must be the same operation on the same account. */
@@ -909,6 +1043,7 @@ export class ClientAccountService {
       internalNote: r.internal_note,
       reversesEntryId: r.reverses_entry_id,
       reversedByEntryId: r.reversed_by_entry_id ?? null,
+      source: this.sourceOf(r),
       createdByName: r.created_by_name,
       createdAt: r.created_at.toISOString(),
     };
@@ -926,7 +1061,12 @@ export class ClientAccountService {
       description: r.description,
       reversesEntryId: r.reverses_entry_id,
       reversed: !!r.reversed_by_entry_id,
+      source: this.sourceOf(r),
       createdAt: r.created_at.toISOString(),
     };
+  }
+
+  private sourceOf(r: EntryRow): LedgerSource | null {
+    return r.source_type && r.source_id ? { type: r.source_type, id: r.source_id } : null;
   }
 }

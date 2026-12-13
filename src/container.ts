@@ -61,6 +61,7 @@ import { ClinicRecordService } from './modules/clinic-clients/application/clinic
 import { ClientAccountRepository } from './modules/client-accounts/infrastructure/client-account.repository.js';
 import { ClientAccountService } from './modules/client-accounts/application/client-account.service.js';
 import { ClientAccountDueNotifier } from './modules/client-accounts/application/client-account-due-notifier.js';
+import { InventoryService, SalesRepository, SalesService } from './modules/sales/index.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -350,6 +351,9 @@ export interface Container {
   clientAccountRepository: ClientAccountRepository;
   clientAccountService: ClientAccountService;
   clientAccountDueNotifier: ClientAccountDueNotifier;
+  salesRepository: SalesRepository;
+  inventoryService: InventoryService;
+  salesService: SalesService;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -912,6 +916,27 @@ export function createContainer(deps: ContainerDeps): Container {
     logger,
   );
   const clientAccountDueNotifier = new ClientAccountDueNotifier(clientAccountService, logger);
+  // … inventory, sales receipts & returns (clinics + offices), on the same ledger.
+  const salesRepository = new SalesRepository(db);
+  const inventoryService = new InventoryService(
+    db,
+    salesRepository,
+    authorizationService,
+    objectStorage,
+    auditService,
+    (userId) => clinicClientService.userDisplayName(userId),
+    logger,
+  );
+  const salesService = new SalesService(
+    db,
+    salesRepository,
+    inventoryService,
+    clientAccountService,
+    clinicClientService,
+    organizationRepository,
+    auditService,
+    logger,
+  );
 
   // --- veterinary care (Phase 5) -----------------------------
   const medicalRecordRepository = new MedicalRecordRepository(db);
@@ -1886,6 +1911,9 @@ export function createContainer(deps: ContainerDeps): Container {
     clientAccountRepository,
     clientAccountService,
     clientAccountDueNotifier,
+    salesRepository,
+    inventoryService,
+    salesService,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

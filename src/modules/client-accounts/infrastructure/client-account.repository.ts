@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 import { whereTextSearch } from '../../../shared/database/search.js';
 import type { EntryEffect, EntryType } from '../domain/client-account.constants.js';
-import type { AccountRow, EntryRow } from '../domain/client-account.types.js';
+import type { AccountRow, EntryRow, LedgerSourceType } from '../domain/client-account.types.js';
 
 const ACCOUNTS = 'client_accounts';
 const ENTRIES = 'client_account_entries';
@@ -66,6 +66,8 @@ export interface EntryInsert {
   requestId: string;
   createdByUserId: string;
   createdByName: string;
+  sourceType?: LedgerSourceType | null;
+  sourceId?: string | null;
 }
 
 /** What one posted entry does to the projection (net of reversals). */
@@ -183,6 +185,8 @@ export class ClientAccountRepository {
         request_id: input.requestId,
         created_by_user_id: input.createdByUserId,
         created_by_name: input.createdByName,
+        source_type: input.sourceType ?? null,
+        source_id: input.sourceId ?? null,
       })
       .returning('*')) as EntryRow[];
     const charged = delta.charged.toString();
@@ -269,6 +273,40 @@ export class ClientAccountRepository {
    * `balances25` / `due8` — computed by Postgres over `numeric`. Reversed
    * charges are not debts.
    */
+  /**
+   * Unpaid part of each given CHARGE (FIFO allocation, as {@link openCharges});
+   * a reversed or unknown id maps to 0. Used by sales receipts ("دين مستحق").
+   */
+  async remainingByEntryIds(
+    entryIds: string[],
+    trx?: Knex.Transaction,
+  ): Promise<Map<string, bigint>> {
+    const out = new Map<string, bigint>();
+    if (entryIds.length === 0) return out;
+    const result = await this.conn(trx).raw<{ rows: Array<{ id: string; remaining: string }> }>(
+      `
+      SELECT x.id,
+             GREATEST(0, LEAST(x.amount, x.cum - (a.total_paid + a.total_adjusted))) AS remaining
+        FROM (
+          SELECT e.id, e.client_id, e.amount,
+                 SUM(e.amount) OVER (PARTITION BY e.client_id ORDER BY ${LEDGER_ORDER}) AS cum
+            FROM ${ENTRIES} e
+           WHERE e.client_id IN (SELECT client_id FROM ${ENTRIES} WHERE id = ANY(?::uuid[]))
+             AND e.entry_type = 'CHARGE'
+             AND NOT EXISTS (SELECT 1 FROM ${ENTRIES} r WHERE r.reverses_entry_id = e.id)
+        ) x
+        JOIN ${ACCOUNTS} a ON a.client_id = x.client_id
+       WHERE x.id = ANY(?::uuid[])
+      `,
+      [entryIds, entryIds],
+    );
+    for (const r of result.rows) {
+      const text = String(r.remaining);
+      out.set(r.id, BigInt(text.includes('.') ? text.slice(0, text.indexOf('.')) : text));
+    }
+    return out;
+  }
+
   async openCharges(
     clientId: string,
     limit: number,

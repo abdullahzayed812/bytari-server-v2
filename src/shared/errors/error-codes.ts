@@ -303,6 +303,32 @@ export const ErrorCode = {
   CLIENT_ACCOUNT_REVERSAL_BLOCKED: 'CLIENT_ACCOUNT_REVERSAL_BLOCKED',
   /** The idempotency `requestId` was already used for a different operation. */
   CLIENT_ACCOUNT_REQUEST_REUSED: 'CLIENT_ACCOUNT_REQUEST_REUSED',
+  /** The entry belongs to a sales receipt / return — correct it with a return, not a reversal. */
+  CLIENT_ACCOUNT_ENTRY_SOURCED: 'CLIENT_ACCOUNT_ENTRY_SOURCED',
+
+  // --- Inventory, sales receipts & returns ---
+  /** Not enough stock in the batch (or the batch is gone) for this quantity. */
+  INVENTORY_INSUFFICIENT_STOCK: 'INVENTORY_INSUFFICIENT_STOCK',
+  /** The batch is past its expiry date — it cannot be sold or restocked. */
+  INVENTORY_BATCH_EXPIRED: 'INVENTORY_BATCH_EXPIRED',
+  /** The item is archived — restore it first. */
+  INVENTORY_ITEM_ARCHIVED: 'INVENTORY_ITEM_ARCHIVED',
+  /** Permanent delete needs an archived item. */
+  INVENTORY_ITEM_NOT_ARCHIVED: 'INVENTORY_ITEM_NOT_ARCHIVED',
+  /** The barcode already names another item (different name / unit). */
+  INVENTORY_BARCODE_TAKEN: 'INVENTORY_BARCODE_TAKEN',
+  /** That batch number already exists for this item. */
+  INVENTORY_BATCH_EXISTS: 'INVENTORY_BATCH_EXISTS',
+  /** The item was changed since it was read (`expectedVersion` mismatch). */
+  INVENTORY_VERSION_CONFLICT: 'INVENTORY_VERSION_CONFLICT',
+  /** A debt (partial / credit sale) needs a named, active client. */
+  SALE_DEBT_NEEDS_CLIENT: 'SALE_DEBT_NEEDS_CLIENT',
+  /** The paid amount is negative or above the total. */
+  SALE_PAID_INVALID: 'SALE_PAID_INVALID',
+  /** The idempotency `requestId` was already used for a different receipt / return. */
+  SALE_REQUEST_REUSED: 'SALE_REQUEST_REUSED',
+  /** A return quantity above what is still returnable on that line. */
+  SALE_RETURN_EXCEEDS: 'SALE_RETURN_EXCEEDS',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

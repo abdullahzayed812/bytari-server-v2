@@ -1,0 +1,310 @@
+import type { ItemType, MovementKind, PaymentMethod } from './sales.constants.js';
+
+// ---------------------------------------------------------------------------
+// rows (as `pg` returns them; numeric → string)
+// ---------------------------------------------------------------------------
+
+export interface ItemRow {
+  id: string;
+  organization_id: string;
+  name: string;
+  item_type: ItemType;
+  unit: string;
+  barcode: string | null;
+  sale_price: string;
+  purchase_price: string | null;
+  low_stock_threshold: number | null;
+  active_ingredient: string | null;
+  company: string | null;
+  concentration: string | null;
+  package_size: string | null;
+  notes: string | null;
+  image_key: string | null;
+  archived_at: Date | null;
+  created_by_name: string;
+  client_request_id: string | null;
+  version: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+/** An item row + its stock aggregates (list / detail queries). */
+export interface ItemWithStockRow extends ItemRow {
+  total_quantity: number | string;
+  batch_count: number | string;
+  nearest_expiry: string | null;
+  expired_quantity: number | string;
+}
+
+export interface BatchRow {
+  id: string;
+  organization_id: string;
+  item_id: string;
+  batch_no: string | null;
+  expiry_date: string | null;
+  quantity: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface MovementRow {
+  id: string;
+  item_id: string | null;
+  batch_id: string | null;
+  item_name: string;
+  batch_no: string | null;
+  kind: MovementKind;
+  quantity_delta: number;
+  balance_after: number;
+  receipt_id: string | null;
+  return_id: string | null;
+  note: string | null;
+  created_by_name: string;
+  created_at: Date;
+  receipt_no?: number | null;
+  return_no?: number | null;
+}
+
+export interface ReceiptRow {
+  id: string;
+  organization_id: string;
+  receipt_no: number;
+  client_id: string | null;
+  customer_name: string | null;
+  sale_date: string;
+  total: string;
+  paid_amount: string;
+  debt_amount: string;
+  payment_method: PaymentMethod;
+  due_date: string | null;
+  note: string | null;
+  ledger_entry_id: string | null;
+  request_id: string;
+  created_by_user_id: string | null;
+  created_by_name: string;
+  created_at: Date;
+  /** Aggregate: Σ return totals of this receipt. */
+  returned_total?: string | null;
+  line_count?: number | string;
+}
+
+export interface ReceiptLineRow {
+  id: string;
+  receipt_id: string;
+  line_no: number;
+  is_manual: boolean;
+  item_id: string | null;
+  batch_id: string | null;
+  name: string;
+  unit: string | null;
+  item_type: ItemType | null;
+  batch_no: string | null;
+  expiry_date: string | null;
+  quantity: number;
+  unit_price: string;
+  unit_cost: string | null;
+  line_total: string;
+  /** Aggregate: Σ already returned quantity. */
+  returned_quantity?: number | string;
+}
+
+export interface ReturnRow {
+  id: string;
+  organization_id: string;
+  return_no: number;
+  receipt_id: string;
+  client_id: string | null;
+  return_date: string;
+  reason: string;
+  total: string;
+  debt_credit: string;
+  refund_amount: string;
+  ledger_entry_id: string | null;
+  request_id: string;
+  created_by_name: string;
+  created_at: Date;
+  receipt_no?: number;
+  customer_name?: string | null;
+}
+
+export interface ReturnLineRow {
+  id: string;
+  return_id: string;
+  receipt_line_id: string;
+  quantity: number;
+  amount: string;
+  restocked: boolean;
+  name?: string;
+  unit?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// DTOs (amounts = whole-IQD decimal strings)
+// ---------------------------------------------------------------------------
+
+export interface BatchDTO {
+  id: string;
+  batchNo: string | null;
+  expiryDate: string | null;
+  quantity: number;
+  expired: boolean;
+  expiringSoon: boolean;
+}
+
+export interface ItemDTO {
+  id: string;
+  name: string;
+  itemType: ItemType;
+  unit: string;
+  barcode: string | null;
+  salePrice: string;
+  /** Management only (`inventory.cost.read`); null otherwise. */
+  purchasePrice: string | null;
+  lowStockThreshold: number | null;
+  activeIngredient: string | null;
+  company: string | null;
+  concentration: string | null;
+  packageSize: string | null;
+  notes: string | null;
+  imageUrl: string | null;
+  archived: boolean;
+  totalQuantity: number;
+  batchCount: number;
+  nearestExpiry: string | null;
+  expiredQuantity: number;
+  /** total ≤ the item's threshold (default 5, the design's "مخزون منخفض"). */
+  lowStock: boolean;
+  outOfStock: boolean;
+  expiringSoon: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MovementDTO {
+  id: string;
+  kind: MovementKind;
+  quantityDelta: number;
+  balanceAfter: number;
+  batchNo: string | null;
+  receiptId: string | null;
+  receiptNo: number | null;
+  returnId: string | null;
+  returnNo: number | null;
+  note: string | null;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ItemDetailDTO extends ItemDTO {
+  batches: BatchDTO[];
+  movements: MovementDTO[];
+}
+
+export interface ReceiptLineDTO {
+  id: string;
+  lineNo: number;
+  manual: boolean;
+  itemId: string | null;
+  batchId: string | null;
+  name: string;
+  unit: string | null;
+  itemType: ItemType | null;
+  batchNo: string | null;
+  expiryDate: string | null;
+  quantity: number;
+  unitPrice: string;
+  /** Management only; never in the client's view or the printed receipt. */
+  unitCost: string | null;
+  lineTotal: string;
+  returnedQuantity: number;
+  /** Still returnable (manual lines: 0 — a service is not returned). */
+  returnableQuantity: number;
+}
+
+export interface ReceiptSummaryDTO {
+  id: string;
+  receiptNo: number;
+  clientId: string | null;
+  customerName: string | null;
+  saleDate: string;
+  total: string;
+  paidAmount: string;
+  debtAmount: string;
+  /** What is still unpaid of this receipt's debt (FIFO over the account). */
+  remaining: string;
+  returnedTotal: string;
+  paymentMethod: PaymentMethod;
+  dueDate: string | null;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ReturnLineDTO {
+  receiptLineId: string;
+  name: string;
+  unit: string | null;
+  quantity: number;
+  amount: string;
+  restocked: boolean;
+}
+
+export interface ReturnDTO {
+  id: string;
+  returnNo: number;
+  receiptId: string;
+  receiptNo: number;
+  customerName: string | null;
+  returnDate: string;
+  reason: string;
+  total: string;
+  debtCredit: string;
+  refundAmount: string;
+  createdByName: string;
+  createdAt: string;
+  lines: ReturnLineDTO[];
+}
+
+export interface ReceiptDTO extends ReceiptSummaryDTO {
+  note: string | null;
+  lines: ReceiptLineDTO[];
+  returns: ReturnDTO[];
+}
+
+/** One sold line of a client's "المواد" list. */
+export interface ClientItemDTO {
+  receiptId: string;
+  receiptNo: number;
+  saleDate: string;
+  lineId: string;
+  name: string;
+  unit: string | null;
+  quantity: number;
+  returnedQuantity: number;
+  unitPrice: string;
+  lineTotal: string;
+  /** Management only. */
+  unitCost: string | null;
+}
+
+/** A receipt as the client (breeder / field owner / office customer) sees it. */
+export interface ViewerReceiptDTO {
+  id: string;
+  receiptNo: number;
+  saleDate: string;
+  total: string;
+  paidAmount: string;
+  debtAmount: string;
+  remaining: string;
+  returnedTotal: string;
+  paymentMethod: PaymentMethod;
+  dueDate: string | null;
+  lines: Array<{
+    name: string;
+    unit: string | null;
+    quantity: number;
+    returnedQuantity: number;
+    unitPrice: string;
+    lineTotal: string;
+  }>;
+}

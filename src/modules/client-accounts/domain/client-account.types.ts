@@ -17,6 +17,13 @@ export interface AccountRow {
   version: number;
 }
 
+/** What owns a ledger entry posted by another module. */
+export type LedgerSourceType = 'SALE' | 'SALE_RETURN';
+export interface LedgerSource {
+  type: LedgerSourceType;
+  id: string;
+}
+
 export interface EntryRow {
   id: string;
   organization_id: string;
@@ -35,6 +42,9 @@ export interface EntryRow {
   created_by_user_id: string | null;
   created_by_name: string;
   created_at: Date;
+  /** The receipt / return that owns this entry (null for a manual entry). */
+  source_type?: LedgerSourceType | null;
+  source_id?: string | null;
   /** Joined: the reversal that undid this entry, if any. */
   reversed_by_entry_id?: string | null;
 }
@@ -55,6 +65,8 @@ export interface EntryDTO {
   internalNote: string | null;
   reversesEntryId: string | null;
   reversedByEntryId: string | null;
+  /** Owned by a sales receipt / return ("وصل #12") — corrected by a return, not a reversal. */
+  source: LedgerSource | null;
   createdByName: string;
   createdAt: string;
 }
@@ -71,6 +83,7 @@ export interface ViewerEntryDTO {
   description: string | null;
   reversesEntryId: string | null;
   reversed: boolean;
+  source: LedgerSource | null;
   createdAt: string;
 }
 

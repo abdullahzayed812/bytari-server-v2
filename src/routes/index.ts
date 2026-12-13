@@ -47,6 +47,7 @@ import {
   createMyClientAccountRouter,
   createOrgClientAccountRouter,
 } from '../modules/client-accounts/index.js';
+import { createMySalesRouter, createOrgSalesRouter } from '../modules/sales/index.js';
 import {
   createAdminPoultrySupervisionRouter,
   createFarmRouter,
@@ -197,6 +198,9 @@ export function createApiRouter(c: Container): Router {
   // Client accounts & debt ledger (clinics + offices) and the client's own view.
   router.use('/organizations', createOrgClientAccountRouter(c));
   router.use('/me/client-accounts', createMyClientAccountRouter(c));
+  // Inventory, sales receipts & returns (clinics + offices) and the client's own receipts.
+  router.use('/organizations', createOrgSalesRouter(c));
+  router.use('/me/client-sales', createMySalesRouter(c));
 
   // Clinic Dashboard: stats summary + the clinic-visible animal profile
   // (`/organizations/:organizationId/{clinic-dashboard/summary,animals/:animalId}`).
