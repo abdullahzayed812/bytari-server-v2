@@ -349,9 +349,7 @@ export class ClinicClientRepository {
     return rows.map((r: { id: string }) => r.id);
   }
 
-  async findUsersByIds(
-    ids: string[],
-  ): Promise<
+  async findUsersByIds(ids: string[]): Promise<
     Map<
       string,
       Omit<LinkedUserRef, 'publicCode'> & {
