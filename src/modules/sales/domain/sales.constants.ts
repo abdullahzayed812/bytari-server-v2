@@ -43,6 +43,9 @@ export const MOVEMENT_KINDS = [
   'SALE',
   'SALE_RETURN',
   'CORRECTION',
+  // Finance slice B — stock in from a supplier, and back to them.
+  'PURCHASE',
+  'PURCHASE_RETURN',
 ] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
 

@@ -63,6 +63,26 @@ const OWNED_RESTRICT_TABLES = [
   'clinic_client_records',
   'client_accounts',
   'clinic_clients',
+  // Inventory / finance (slices A + B): only items without any stock history,
+  // suppliers without purchases and the document counters can be here —
+  // anything append-only blocks the purge (FINANCIAL_HISTORY_TABLES).
+  'inventory_batches',
+  'inventory_items',
+  'suppliers',
+  'org_document_counters',
+] as const;
+
+/**
+ * Append-only money / stock history: an organization holding any of it is
+ * never purged (HOLDS_FINANCIAL_LEDGER) — it stays soft-deleted instead.
+ */
+const FINANCIAL_HISTORY_TABLES = [
+  'client_account_entries',
+  'inventory_movements',
+  'sales_receipts',
+  'purchase_invoices',
+  'supplier_account_entries',
+  'org_expenses',
 ] as const;
 
 /** Storage keys held by the organization's rows (deleted from storage after commit). */
@@ -71,6 +91,7 @@ const MEDIA_COLUMNS: ReadonlyArray<{ table: string; column: string; array?: bool
   { table: 'clinic_details', column: 'gallery_keys', array: true },
   { table: 'clinic_details', column: 'license_document_keys', array: true },
   { table: 'veterinary_office_details', column: 'logo_key' },
+  { table: 'inventory_items', column: 'image_key' },
   { table: 'veterinary_office_details', column: 'gallery_keys', array: true },
   { table: 'veterinary_office_details', column: 'license_document_keys', array: true },
   { table: 'farm_details', column: 'image_key' },
@@ -195,16 +216,18 @@ export class OrganizationPurgeService {
       // Financial history (debts, payments, corrections) is append-only and
       // never erased: an organization that keeps client accounts stays
       // soft-deleted (hidden) instead.
-      const ledgerRow = (await tx('client_account_entries')
-        .where('organization_id', id)
-        .count<{ count: string }>({ count: '*' })
-        .first()) as { count: string } | undefined;
-      const ledger = Number(ledgerRow?.count ?? 0);
-      if (ledger > 0) {
-        this.blocked(
-          'HOLDS_FINANCIAL_LEDGER',
-          `The organization holds client account entries (${ledger}) — they are retained, so it stays deleted (hidden) instead`,
-        );
+      for (const table of FINANCIAL_HISTORY_TABLES) {
+        const ledgerRow = (await tx(table)
+          .where('organization_id', id)
+          .count<{ count: string }>({ count: '*' })
+          .first()) as { count: string } | undefined;
+        const ledger = Number(ledgerRow?.count ?? 0);
+        if (ledger > 0) {
+          this.blocked(
+            'HOLDS_FINANCIAL_LEDGER',
+            `The organization holds financial history (${table}: ${ledger}) — it is retained, so the organization stays deleted (hidden) instead`,
+          );
+        }
       }
 
       for (const { table, column, array } of MEDIA_COLUMNS) {

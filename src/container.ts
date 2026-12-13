@@ -62,6 +62,12 @@ import { ClientAccountRepository } from './modules/client-accounts/infrastructur
 import { ClientAccountService } from './modules/client-accounts/application/client-account.service.js';
 import { ClientAccountDueNotifier } from './modules/client-accounts/application/client-account-due-notifier.js';
 import { InventoryService, SalesRepository, SalesService } from './modules/sales/index.js';
+import {
+  FinanceReportRepository,
+  FinanceReportService,
+  FinanceRepository,
+  FinanceService,
+} from './modules/finance/index.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -354,6 +360,8 @@ export interface Container {
   salesRepository: SalesRepository;
   inventoryService: InventoryService;
   salesService: SalesService;
+  financeService: FinanceService;
+  financeReportService: FinanceReportService;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -936,6 +944,19 @@ export function createContainer(deps: ContainerDeps): Container {
     organizationRepository,
     auditService,
     logger,
+  );
+  // … purchases, suppliers, expenses, reports and alerts (finance slice B).
+  const financeService = new FinanceService(
+    db,
+    new FinanceRepository(db),
+    salesRepository,
+    auditService,
+    (userId) => clinicClientService.userDisplayName(userId),
+    logger,
+  );
+  const financeReportService = new FinanceReportService(
+    new FinanceReportRepository(db),
+    inventoryService,
   );
 
   // --- veterinary care (Phase 5) -----------------------------
@@ -1914,6 +1935,8 @@ export function createContainer(deps: ContainerDeps): Container {
     salesRepository,
     inventoryService,
     salesService,
+    financeService,
+    financeReportService,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

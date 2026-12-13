@@ -37,7 +37,7 @@ import {
 } from './sales.schemas.js';
 
 /** MUST run after `withOrganization` — only clinics and veterinary offices keep stock and receipts. */
-const withSalesOrg: RequestHandler = asyncHandler((req, _res, next) => {
+export const withSalesOrg: RequestHandler = asyncHandler((req, _res, next) => {
   const org = requireOrganization(req);
   if (!(SALES_ORGANIZATION_TYPES as readonly string[]).includes(org.type)) {
     throw new BadRequestError('Inventory and sales are only available for clinics and offices', {

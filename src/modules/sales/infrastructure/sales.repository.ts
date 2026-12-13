@@ -70,6 +70,8 @@ export interface MovementInsert {
   balanceAfter: number;
   receiptId?: string | null;
   returnId?: string | null;
+  purchaseId?: string | null;
+  purchaseReturnId?: string | null;
   note?: string | null;
   createdByUserId: string;
   createdByName: string;
@@ -420,6 +422,8 @@ export class SalesRepository {
       balance_after: m.balanceAfter,
       receipt_id: m.receiptId ?? null,
       return_id: m.returnId ?? null,
+      purchase_id: m.purchaseId ?? null,
+      purchase_return_id: m.purchaseReturnId ?? null,
       note: m.note ?? null,
       created_by_user_id: m.createdByUserId,
       created_by_name: m.createdByName,
@@ -430,8 +434,9 @@ export class SalesRepository {
     return (await this.db(`${MOVEMENTS} as m`)
       .leftJoin(`${RECEIPTS} as r`, 'r.id', 'm.receipt_id')
       .leftJoin(`${RETURNS} as rt`, 'rt.id', 'm.return_id')
+      .leftJoin('purchase_invoices as pi', 'pi.id', 'm.purchase_id')
       .where('m.item_id', itemId)
-      .select('m.*', 'r.receipt_no', 'rt.return_no')
+      .select('m.*', 'r.receipt_no', 'rt.return_no', 'pi.purchase_no')
       .orderBy([
         { column: 'm.created_at', order: 'desc' },
         { column: 'm.id', order: 'desc' },

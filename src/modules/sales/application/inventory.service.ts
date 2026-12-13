@@ -683,6 +683,8 @@ export class InventoryService {
       receiptNo: m.receipt_no ?? null,
       returnId: m.return_id,
       returnNo: m.return_no ?? null,
+      purchaseId: m.purchase_id ?? null,
+      purchaseNo: m.purchase_no ?? null,
       note: m.note,
       createdByName: m.created_by_name,
       createdAt: m.created_at.toISOString(),

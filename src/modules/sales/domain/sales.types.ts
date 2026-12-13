@@ -63,6 +63,9 @@ export interface MovementRow {
   created_at: Date;
   receipt_no?: number | null;
   return_no?: number | null;
+  purchase_id?: string | null;
+  purchase_return_id?: string | null;
+  purchase_no?: number | null;
 }
 
 export interface ReceiptRow {
@@ -191,6 +194,9 @@ export interface MovementDTO {
   receiptNo: number | null;
   returnId: string | null;
   returnNo: number | null;
+  /** Slice B — the purchase invoice behind a PURCHASE / PURCHASE_RETURN movement. */
+  purchaseId: string | null;
+  purchaseNo: number | null;
   note: string | null;
   createdByName: string;
   createdAt: string;

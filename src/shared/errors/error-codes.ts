@@ -329,6 +329,18 @@ export const ErrorCode = {
   SALE_REQUEST_REUSED: 'SALE_REQUEST_REUSED',
   /** A return quantity above what is still returnable on that line. */
   SALE_RETURN_EXCEEDS: 'SALE_RETURN_EXCEEDS',
+  /** The supplier is archived — restore it before a new purchase or payment. */
+  SUPPLIER_ARCHIVED: 'SUPPLIER_ARCHIVED',
+  /** A supplier payment above what the organization still owes that supplier. */
+  SUPPLIER_OVERPAYMENT: 'SUPPLIER_OVERPAYMENT',
+  /** The paid amount of a purchase is outside 0 … total. */
+  PURCHASE_PAID_INVALID: 'PURCHASE_PAID_INVALID',
+  /** A purchase-return quantity above what is still returnable on that line. */
+  PURCHASE_RETURN_EXCEEDS: 'PURCHASE_RETURN_EXCEEDS',
+  /** A batch number already exists for the item with a different expiry date. */
+  PURCHASE_BATCH_EXPIRY_MISMATCH: 'PURCHASE_BATCH_EXPIRY_MISMATCH',
+  /** A finance request id reused with different content (purchase, payment, expense). */
+  FINANCE_REQUEST_REUSED: 'FINANCE_REQUEST_REUSED',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

@@ -163,6 +163,17 @@ export const ORG_PERMISSION_KEYS = [
   'sale.read',
   'sale.create',
   'sale.return',
+  // Finance slice B — suppliers, purchases ("المشتريات"), expenses and the
+  // profit report. All carry cost / profit: no role gets them by default.
+  'supplier.read',
+  'supplier.manage',
+  'supplier.payment',
+  'purchase.read',
+  'purchase.create',
+  'purchase.return',
+  'expense.read',
+  'expense.manage',
+  'finance.report.read',
   // --- Veterinary Syndicates / Unions — SYNDICATE organizations ---
   // A syndicate (main or subordinate/branch) has NO self-service creation —
   // an ADMIN creates it directly and becomes its OWNER, then assigns
@@ -311,6 +322,15 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'sale.read': 'View sales receipts and returns',
   'sale.create': 'Issue a sales receipt (cash, partial or on credit)',
   'sale.return': 'Record a return against a sales receipt',
+  'supplier.read': 'View suppliers, their purchases and what is owed to them',
+  'supplier.manage': 'Add, edit, archive and restore suppliers',
+  'supplier.payment': 'Record a payment to a supplier',
+  'purchase.read': 'View purchase invoices and purchase returns',
+  'purchase.create': 'Record a purchase from a supplier (adds stock)',
+  'purchase.return': 'Return purchased items to the supplier',
+  'expense.read': 'View the organization’s expenses',
+  'expense.manage': 'Record and remove expenses',
+  'finance.report.read': 'View sales, cost, expense and profit reports',
   'clinic.medical.vaccination.manage':
     'Record group vaccinations and reminders for breeders and fields',
   'clinic.medical.lab.request': 'Request laboratory tests for breeders and fields',
