@@ -60,6 +60,7 @@ import { ClinicRecordRepository } from './modules/clinic-clients/infrastructure/
 import { ClinicRecordService } from './modules/clinic-clients/application/clinic-record.service.js';
 import { ClientAccountRepository } from './modules/client-accounts/infrastructure/client-account.repository.js';
 import { ClientAccountService } from './modules/client-accounts/application/client-account.service.js';
+import { ClientAccountDueNotifier } from './modules/client-accounts/application/client-account-due-notifier.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -348,6 +349,7 @@ export interface Container {
   clinicRecordService: ClinicRecordService;
   clientAccountRepository: ClientAccountRepository;
   clientAccountService: ClientAccountService;
+  clientAccountDueNotifier: ClientAccountDueNotifier;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -909,6 +911,7 @@ export function createContainer(deps: ContainerDeps): Container {
     eventBus,
     logger,
   );
+  const clientAccountDueNotifier = new ClientAccountDueNotifier(clientAccountService, logger);
 
   // --- veterinary care (Phase 5) -----------------------------
   const medicalRecordRepository = new MedicalRecordRepository(db);
@@ -1882,6 +1885,7 @@ export function createContainer(deps: ContainerDeps): Container {
     clinicRecordService,
     clientAccountRepository,
     clientAccountService,
+    clientAccountDueNotifier,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

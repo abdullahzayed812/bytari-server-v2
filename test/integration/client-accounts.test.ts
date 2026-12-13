@@ -701,7 +701,14 @@ describe('ledger integrity', () => {
     const sum = await request(app)
       .get(`${accounts(s.clinic.id)}/summary`)
       .set(bearer(o));
-    expect(sum.body.data).toEqual({ currency: 'IQD', totalOutstanding: '150000', debtorCount: 2 });
+    expect(sum.body.data).toEqual({
+      currency: 'IQD',
+      totalOutstanding: '150000',
+      debtorCount: 2,
+      // No charge carries a due date here.
+      overdueTotal: '0',
+      overdueCount: 0,
+    });
     const searched = await request(app)
       .get(accounts(s.clinic.id))
       .query({ search: 'omar' })

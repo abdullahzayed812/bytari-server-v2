@@ -16,6 +16,7 @@ import {
 import { ClientAccountController } from './client-account.controller.js';
 import {
   accountParamsSchema,
+  adjustmentBodySchema,
   chargeBodySchema,
   debtorsQuerySchema,
   entriesQuerySchema,
@@ -124,6 +125,17 @@ export function createOrgClientAccountRouter(c: Container): Router {
     validate({ params: accountParamsSchema, body: paymentBodySchema }),
     ...gate(ClientAccountPermission.PAYMENT),
     asyncHandler(ctrl.payment),
+  );
+  // "خصم / تسوية": a CREDIT that lowers the debt without money (never counted
+  // as paid). Owner / explicit `client.account.reverse` grant only; bounded by
+  // the locked balance (409); required internal reason; idempotent on
+  // `requestId`; reversible like any entry.
+  r.post(
+    `${base}/:clientId/adjustments`,
+    c.authenticate,
+    validate({ params: accountParamsSchema, body: adjustmentBodySchema }),
+    ...gate(ClientAccountPermission.ADJUST),
+    asyncHandler(ctrl.adjustment),
   );
   r.post(
     `${base}/:clientId/entries/:entryId/reverse`,

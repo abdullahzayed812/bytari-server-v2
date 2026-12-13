@@ -158,7 +158,12 @@ describe('clinic breeders — account link needs acceptance', () => {
       .post(`${clients(clinic.id)}/account-lookup`)
       .set(bearer(owner.accessToken))
       .send({ query: breeder.email.toUpperCase() });
-    expect(lookup.body.data.account).toEqual({ id: breeder.id, name: 'Mohammed Ahmed' });
+    expect(lookup.body.data.account).toEqual({
+      id: breeder.id,
+      name: 'Mohammed Ahmed',
+      // The account's public ID, so staff can confirm the match (design "ID: …").
+      publicCode: expect.stringMatching(/^[2-9A-HJKMNP-TV-Z]{7}$/),
+    });
 
     const req1 = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)

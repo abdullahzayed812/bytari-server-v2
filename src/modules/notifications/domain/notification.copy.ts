@@ -304,6 +304,14 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
     title: 'تحديث في حسابك',
     body: 'سُجّلت حركة جديدة في حسابك. افتح الديون لعرض التفاصيل.',
   },
+  CLIENT_ACCOUNT_DUE: {
+    title: 'موعد تسديد',
+    body: 'حلّ موعد تسديد دين في حسابك. افتح الديون لعرض التفاصيل.',
+  },
+  CLIENT_ACCOUNT_DUE_ORG: {
+    title: 'تسديد مستحق',
+    body: 'حلّ موعد تسديد دين لأحد العملاء. افتح الحساب لعرض التفاصيل.',
+  },
   VACCINATION_ADDED: { title: 'تم إضافة تطعيم جديد', body: 'أضافت العيادة تطعيمًا لحيوانك.' },
   VACCINATION_DUE: { title: 'تذكير بالتطعيم', body: 'حان موعد تطعيم حيوانك.' },
   REMINDER_ADDED: { title: 'تم إضافة تذكير جديد', body: 'أضافت العيادة تذكيرًا لحيوانك.' },

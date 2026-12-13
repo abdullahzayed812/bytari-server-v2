@@ -81,6 +81,8 @@ export interface AccountCandidate {
   id: string;
   name: string;
   phone: string | null;
+  /** The user's public ID ("ID: …"), shown so staff can confirm the match. */
+  publicCode: string;
 }
 
 export class ClinicClientRepository {
@@ -349,11 +351,20 @@ export class ClinicClientRepository {
 
   async findUsersByIds(
     ids: string[],
-  ): Promise<Map<string, LinkedUserRef & { phone: string | null; status: string }>> {
+  ): Promise<
+    Map<
+      string,
+      Omit<LinkedUserRef, 'publicCode'> & {
+        phone: string | null;
+        status: string;
+        publicCode: string;
+      }
+    >
+  > {
     if (ids.length === 0) return new Map();
     const rows = await this.db('users')
       .whereIn('id', ids)
-      .select('id', 'first_name', 'last_name', 'phone', 'status');
+      .select('id', 'first_name', 'last_name', 'phone', 'status', 'public_code');
     return new Map(
       rows.map(
         (r: {
@@ -362,6 +373,7 @@ export class ClinicClientRepository {
           last_name: string;
           phone: string | null;
           status: string;
+          public_code: string;
         }) => [
           r.id,
           {
@@ -369,6 +381,7 @@ export class ClinicClientRepository {
             name: `${r.first_name} ${r.last_name}`.trim(),
             phone: r.phone,
             status: r.status,
+            publicCode: r.public_code,
           },
         ],
       ),
@@ -379,12 +392,14 @@ export class ClinicClientRepository {
   async findAccount(input: {
     email?: string;
     phones?: string[];
+    publicCode?: string;
   }): Promise<AccountCandidate | null> {
     const q = this.db('users').where('status', 'ACTIVE');
-    if (input.email) void q.where('email', input.email);
+    if (input.publicCode) void q.where('public_code', input.publicCode);
+    else if (input.email) void q.where('email', input.email);
     else if (input.phones && input.phones.length > 0) void q.whereIn('phone', input.phones);
     else return null;
-    const rows = await q.select('id', 'first_name', 'last_name', 'phone').limit(2);
+    const rows = await q.select('id', 'first_name', 'last_name', 'phone', 'public_code').limit(2);
     // An ambiguous phone (shared by two accounts) resolves to nobody.
     if (rows.length !== 1) return null;
     const r = rows[0] as {
@@ -392,8 +407,14 @@ export class ClinicClientRepository {
       first_name: string;
       last_name: string;
       phone: string | null;
+      public_code: string;
     };
-    return { id: r.id, name: `${r.first_name} ${r.last_name}`.trim(), phone: r.phone };
+    return {
+      id: r.id,
+      name: `${r.first_name} ${r.last_name}`.trim(),
+      phone: r.phone,
+      publicCode: r.public_code,
+    };
   }
 
   /** Clinic profile the client viewer shows (directory data only). */

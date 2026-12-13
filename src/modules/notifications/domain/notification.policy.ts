@@ -214,6 +214,12 @@ export class NotificationPolicy {
           key: `${event.name}:${str(p.entryId)}`,
         });
 
+      // A charge reached its "موعد التسديد" still unpaid (the due-day sweep):
+      // the organization's account staff + the linked client when the debt is
+      // visible to them. Ids only; one per charge per recipient (keyed).
+      case 'client.account.charge.due':
+        return this.clientAccountDue(event.name, p);
+
       // Part 2: a record became visible to the linked client. Ids + the
       // section key only (to open the right section) — never the content.
       case 'clinic.client.record.shared':
@@ -1784,6 +1790,39 @@ export class NotificationPolicy {
       );
       return body ? { ...spec, body } : spec;
     });
+  }
+
+  private async clientAccountDue(eventName: string, p: P): Promise<NotificationSpec[]> {
+    const organizationId = str(p.organizationId);
+    const relationId = str(p.relationId);
+    const entryId = str(p.entryId);
+    if (!organizationId || !relationId || !entryId) return [];
+    const key = `${eventName}:${entryId}`;
+    const staff = await this.orgPermissionAudience(organizationId, 'client.account.read');
+    const specs = [...staff].map((uid) =>
+      this.spec(
+        'CLIENT_ACCOUNT_DUE_ORG',
+        uid,
+        { organizationId, clientId: relationId, dueDate: str(p.dueDate) },
+        { entityType: 'CLINIC_CLIENT', entityId: relationId, sourceEventKey: key },
+      ),
+    );
+    const client = str(p.targetUserId);
+    if (client && !staff.has(client)) {
+      specs.push(
+        ...this.toUser('CLIENT_ACCOUNT_DUE', client, {
+          organizationId,
+          relationId,
+          kind: str(p.kind),
+          section: 'debt',
+          ...(p.farmOrganizationId ? { farmOrganizationId: str(p.farmOrganizationId) } : {}),
+          entityType: 'CLINIC_CLIENT',
+          entityId: relationId,
+          key,
+        }),
+      );
+    }
+    return specs;
   }
 
   private userStatusChanged(event: DomainEvent, p: P): NotificationSpec[] {

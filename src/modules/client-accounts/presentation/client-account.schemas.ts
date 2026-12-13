@@ -14,6 +14,11 @@ export const viewerParamsSchema = z.object({ relationId: z.string().uuid() });
  * ("125000", Arabic-Indic digits and separators tolerated) or a safe-integer
  * JSON number. Fractions are rejected — never rounded.
  */
+const booleanQuery = z
+  .enum(['true', 'false'])
+  .optional()
+  .transform((v) => v === 'true');
+
 export const amountSchema = z.union([z.string(), z.number()]).transform((raw, ctx) => {
   const v = parseAmount(raw);
   if (v === null) {
@@ -39,6 +44,8 @@ export const chargeBodySchema = z
   .object({
     amount: amountSchema,
     entryDate: dateOnlySchema(),
+    /** "موعد التسديد" — optional; on / after `entryDate` (checked by the service). */
+    dueDate: dateOnlySchema().nullable().optional(),
     description,
     internalNote,
     requestId: z.string().uuid(),
@@ -57,6 +64,18 @@ export const paymentBodySchema = z
   .strict();
 export type PaymentBody = z.infer<typeof paymentBodySchema>;
 
+/** Discount / write-off: lowers the debt without money. `reason` is required (staff-only). */
+export const adjustmentBodySchema = z
+  .object({
+    amount: amountSchema,
+    entryDate: dateOnlySchema(),
+    description: description.nullable().optional(),
+    reason: z.string().trim().min(1).max(500),
+    requestId: z.string().uuid(),
+  })
+  .strict();
+export type AdjustmentBody = z.infer<typeof adjustmentBodySchema>;
+
 export const reverseBodySchema = z
   .object({ reason: z.string().trim().min(1).max(500), requestId: z.string().uuid() })
   .strict();
@@ -67,6 +86,8 @@ export const entriesQuerySchema = paginationQuerySchema.extend({
   from: dateOnlySchema().optional(),
   to: dateOnlySchema().optional(),
   search: z.string().trim().max(120).optional(),
+  /** Only charges past their due date and still unpaid. */
+  overdue: booleanQuery,
 });
 export type EntriesQuery = z.infer<typeof entriesQuerySchema>;
 
@@ -78,6 +99,8 @@ export type StatementQuery = z.infer<typeof statementQuerySchema>;
 
 export const debtorsQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().max(120).optional(),
+  /** Only clients with something past its due date. */
+  overdue: booleanQuery,
 });
 export type DebtorsQuery = z.infer<typeof debtorsQuerySchema>;
 

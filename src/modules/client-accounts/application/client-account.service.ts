@@ -14,6 +14,7 @@ import {
   ClientAccountAuditAction,
   ClientAccountAuditEntity,
   ClientAccountEvent,
+  DUE_CATCH_UP_DAYS,
   MAX_STATEMENT_ROWS,
   type EntryEffect,
   type EntryType,
@@ -45,6 +46,8 @@ export interface ClientAccountActor {
 export interface PostChargeInput {
   amount: bigint;
   entryDate: string;
+  /** "موعد التسديد" — optional, on / after the entry date. */
+  dueDate?: string | null;
   description: string;
   internalNote?: string | null;
   requestId: string;
@@ -58,6 +61,15 @@ export interface PostPaymentInput {
   requestId: string;
 }
 
+/** A discount / write-off: lowers the debt without money; the reason is required. */
+export interface PostAdjustmentInput {
+  amount: bigint;
+  entryDate: string;
+  description?: string | null;
+  reason: string;
+  requestId: string;
+}
+
 export interface ReverseInput {
   reason: string;
   requestId: string;
@@ -67,6 +79,8 @@ type ViewerSection = (typeof ACCOUNT_VIEWER_SECTIONS)[keyof typeof ACCOUNT_VIEWE
 
 const OPEN_CHARGES_LIMIT = 50;
 const RECENT_PAYMENTS_LIMIT = 20;
+/** "التسديدات اللاحقة": money received and discounts — everything that lowered the debt. */
+const CREDIT_TYPES = ['PAYMENT', 'ADJUSTMENT'] as const;
 
 function isUniqueViolation(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: string }).code === '23505';
@@ -82,8 +96,9 @@ type PostingPlan = {
     description: string | null;
     internalNote: string | null;
     reversesEntryId: string | null;
+    dueDate?: string | null;
   };
-  delta: { charged: bigint; paid: bigint };
+  delta: { charged: bigint; paid: bigint; adjusted: bigint };
   audit: string;
   auditExtra?: Record<string, unknown>;
 };
@@ -137,13 +152,12 @@ export class ClientAccountService {
     const client = await this.clients.findInClinic(organizationId, clientId);
     const account = await this.accounts.findAccount(organizationId, clientId);
     const totals = this.totals(account);
+    const today = businessToday();
     const [open, payments] = await Promise.all([
-      account
-        ? this.accounts.openCharges(clientId, fromDb(account.total_paid), OPEN_CHARGES_LIMIT)
-        : Promise.resolve([]),
+      account ? this.accounts.openCharges(clientId, OPEN_CHARGES_LIMIT) : Promise.resolve([]),
       account
         ? this.accounts.listEntries(clientId, {
-            type: 'PAYMENT',
+            type: CREDIT_TYPES,
             page: 1,
             pageSize: RECENT_PAYMENTS_LIMIT,
           })
@@ -160,7 +174,7 @@ export class ClientAccountService {
       },
       acceptsCharges: this.acceptsCharges(client),
       ...totals,
-      openCharges: open.map((r) => this.toOpenCharge(r)),
+      openCharges: open.map((r) => this.toOpenCharge(r, today)),
       recentPayments: payments.items.map((r) => this.toEntryDTO(r)),
     };
   }
@@ -168,10 +182,14 @@ export class ClientAccountService {
   async listEntries(
     organizationId: string,
     clientId: string,
-    filter: Omit<EntryListFilter, 'postedFrom'>,
+    filter: Omit<EntryListFilter, 'postedFrom' | 'overdueOn'> & { overdue?: boolean },
   ): Promise<{ items: EntryDTO[]; total: number }> {
     await this.clients.findInClinic(organizationId, clientId);
-    const { items, total } = await this.accounts.listEntries(clientId, filter);
+    const { overdue, ...rest } = filter;
+    const { items, total } = await this.accounts.listEntries(clientId, {
+      ...rest,
+      ...(overdue ? { overdueOn: businessToday() } : {}),
+    });
     return { items: items.map((r) => this.toEntryDTO(r)), total };
   }
 
@@ -194,9 +212,15 @@ export class ClientAccountService {
 
   async debtors(
     organizationId: string,
-    filter: { search?: string; page: number; pageSize: number },
+    filter: { search?: string; overdue?: boolean; page: number; pageSize: number },
   ): Promise<{ items: DebtorDTO[]; total: number }> {
-    const { items, total } = await this.accounts.debtors(organizationId, filter);
+    const { items, total } = await this.accounts.debtors(organizationId, {
+      search: filter.search,
+      overdueOnly: filter.overdue,
+      today: businessToday(),
+      page: filter.page,
+      pageSize: filter.pageSize,
+    });
     return {
       items: items.map((r) => ({
         clientId: r.client_id,
@@ -206,19 +230,27 @@ export class ClientAccountService {
         archived: !!r.archived_at,
         balance: toApi(fromDb(r.balance)),
         lastEntryAt: r.last_entry_at?.toISOString() ?? null,
+        overdueAmount: toApi(fromDb(r.overdue_amount)),
+        nextDueDate: r.next_due_date,
       })),
       total,
     };
   }
 
-  async summary(
-    organizationId: string,
-  ): Promise<{ currency: 'IQD'; totalOutstanding: string; debtorCount: number }> {
-    const s = await this.accounts.outstandingSummary(organizationId);
+  async summary(organizationId: string): Promise<{
+    currency: 'IQD';
+    totalOutstanding: string;
+    debtorCount: number;
+    overdueTotal: string;
+    overdueCount: number;
+  }> {
+    const s = await this.accounts.outstandingSummary(organizationId, businessToday());
     return {
       currency: 'IQD',
       totalOutstanding: toApi(s.totalOutstanding),
       debtorCount: s.debtorCount,
+      overdueTotal: toApi(s.overdueTotal),
+      overdueCount: s.overdueCount,
     };
   }
 
@@ -234,6 +266,12 @@ export class ClientAccountService {
     actor: ClientAccountActor,
   ): Promise<{ entry: EntryDTO; created: boolean }> {
     this.assertEntryDate(input.entryDate);
+    const dueDate = input.dueDate ?? null;
+    if (dueDate && dueDate < input.entryDate) {
+      throw new BadRequestError('The due date cannot be before the debt date', {
+        details: [{ path: 'dueDate', message: 'before entryDate', rule: 'minEntryDate' }],
+      });
+    }
     return this.postIdempotent(
       organizationId,
       clientId,
@@ -253,11 +291,12 @@ export class ClientAccountService {
             effect: 'DEBIT',
             amount: input.amount,
             entryDate: input.entryDate,
+            dueDate,
             description: input.description.trim(),
             internalNote: input.internalNote?.trim() || null,
             reversesEntryId: null,
           },
-          delta: { charged: input.amount, paid: 0n },
+          delta: { charged: input.amount, paid: 0n, adjusted: 0n },
           audit: ClientAccountAuditAction.CHARGE_RECORDED,
         };
       },
@@ -302,8 +341,54 @@ export class ClientAccountService {
             internalNote: input.internalNote?.trim() || null,
             reversesEntryId: null,
           },
-          delta: { charged: 0n, paid: input.amount },
+          delta: { charged: 0n, paid: input.amount, adjusted: 0n },
           audit: ClientAccountAuditAction.PAYMENT_RECORDED,
+        };
+      },
+    );
+  }
+
+  /**
+   * Adjustment (discount / write-off): lowers the debt without money changing
+   * hands, so it never counts as "paid". Like a payment it may not exceed the
+   * (locked) balance and stays possible after archive / leave; the reason is
+   * required and kept as the staff-only note. Reversible like any entry.
+   */
+  async postAdjustment(
+    organizationId: string,
+    clientId: string,
+    input: PostAdjustmentInput,
+    actor: ClientAccountActor,
+  ): Promise<{ entry: EntryDTO; created: boolean }> {
+    this.assertEntryDate(input.entryDate);
+    return this.postIdempotent(
+      organizationId,
+      clientId,
+      input.requestId,
+      'ADJUSTMENT',
+      input.amount,
+      actor,
+      (_tx, client, account) => {
+        this.assertHasLedger(client);
+        const balance = fromDb(account.balance);
+        if (input.amount > balance) {
+          throw new ConflictError('The adjustment exceeds the outstanding balance', {
+            code: ErrorCode.CLIENT_ACCOUNT_OVERPAYMENT,
+            details: [{ path: 'amount', message: toApi(balance), rule: 'maxBalance' }],
+          });
+        }
+        return {
+          insert: {
+            entryType: 'ADJUSTMENT',
+            effect: 'CREDIT',
+            amount: input.amount,
+            entryDate: input.entryDate,
+            description: input.description?.trim() || null,
+            internalNote: input.reason.trim(),
+            reversesEntryId: null,
+          },
+          delta: { charged: 0n, paid: 0n, adjusted: input.amount },
+          audit: ClientAccountAuditAction.ADJUSTMENT_RECORDED,
         };
       },
     );
@@ -363,13 +448,57 @@ export class ClientAccountService {
           },
           delta:
             locked.entry_type === 'CHARGE'
-              ? { charged: -amount, paid: 0n }
-              : { charged: 0n, paid: -amount },
+              ? { charged: -amount, paid: 0n, adjusted: 0n }
+              : locked.entry_type === 'ADJUSTMENT'
+                ? { charged: 0n, paid: 0n, adjusted: -amount }
+                : { charged: 0n, paid: -amount, adjusted: 0n },
           audit: ClientAccountAuditAction.ENTRY_REVERSED,
           auditExtra: { reversedEntryType: locked.entry_type },
         };
       },
     );
+  }
+
+  // =====================================================================
+  // due-day sweep
+  // =====================================================================
+
+  /**
+   * Announce every open charge whose "موعد التسديد" is today (or up to
+   * {@link DUE_CATCH_UP_DAYS} days ago, if the sweep missed its day): one
+   * `client.account.charge.due` event per charge. The policy fans it out to
+   * the organization's account staff and — only when the debt is visible to
+   * them — the linked client; its source key makes every re-run a no-op.
+   */
+  async publishDueCharges(now: Date = new Date(), limit = 500): Promise<number> {
+    const today = businessToday(now);
+    const from = businessToday(new Date(now.getTime() - DUE_CATCH_UP_DAYS * 86_400_000));
+    const rows = await this.accounts.dueChargesBetween(from, today, limit);
+    for (const row of rows) {
+      try {
+        const client = await this.clients.findInClinic(row.organization_id, row.client_id);
+        const targetUserId = await this.clients.currentClientUserId(client);
+        const visible =
+          !!targetUserId &&
+          isSectionVisibleToClient(
+            client.kind,
+            await this.clients.sectionsFor(client),
+            ACCOUNT_VIEWER_SECTIONS.DEBT,
+          );
+        this.events.publish(ClientAccountEvent.CHARGE_DUE, {
+          organizationId: row.organization_id,
+          relationId: row.client_id,
+          kind: client.kind,
+          farmOrganizationId: client.farmOrganizationId,
+          entryId: row.id,
+          dueDate: row.due_date,
+          targetUserId: visible ? targetUserId : null,
+        });
+      } catch (err) {
+        this.log.error({ err, entryId: row.id }, 'failed to publish a due charge');
+      }
+    }
+    return rows.length;
   }
 
   // =====================================================================
@@ -392,16 +521,11 @@ export class ClientAccountService {
       account && cutoff ? await this.accounts.balancePostedBefore(client.id, cutoff) : 0n;
     const [open, payments, unread] = await Promise.all([
       account
-        ? this.accounts.openCharges(
-            client.id,
-            fromDb(account.total_paid),
-            OPEN_CHARGES_LIMIT,
-            cutoff,
-          )
+        ? this.accounts.openCharges(client.id, OPEN_CHARGES_LIMIT, cutoff)
         : Promise.resolve([] as OpenChargeRow[]),
       account
         ? this.accounts.listEntries(client.id, {
-            type: 'PAYMENT',
+            type: CREDIT_TYPES,
             postedFrom: cutoff,
             page: 1,
             pageSize: RECENT_PAYMENTS_LIMIT,
@@ -414,7 +538,7 @@ export class ClientAccountService {
       relationId: client.id,
       ...totals,
       openingBalance: toApi(carried),
-      openCharges: open.map((r) => this.toOpenCharge(r)),
+      openCharges: open.map((r) => this.toOpenCharge(r, businessToday())),
       recentPayments: payments.items.map((r) => this.toViewerEntry(r)),
       unread,
     };
@@ -495,6 +619,7 @@ export class ClientAccountService {
             organizationId,
             clientId,
             ...plan.insert,
+            dueDate: plan.insert.dueDate ?? null,
             requestId,
             createdByUserId: actor.actorUserId,
             createdByName: authorName,
@@ -502,7 +627,8 @@ export class ClientAccountService {
           plan.delta,
           tx,
         );
-        const after = fromDb(account.balance) + plan.delta.charged - plan.delta.paid;
+        const after =
+          fromDb(account.balance) + plan.delta.charged - plan.delta.paid - plan.delta.adjusted;
         await this.audit.record(
           {
             action: plan.audit,
@@ -519,6 +645,7 @@ export class ClientAccountService {
               amount: toApi(fromDb(entry.amount)),
               currency: 'IQD',
               entryDate: entry.entry_date,
+              ...(entry.due_date ? { dueDate: entry.due_date } : {}),
               balanceBefore: toApi(fromDb(account.balance)),
               balanceAfter: toApi(after),
               ...(entry.reverses_entry_id ? { reversesEntryId: entry.reverses_entry_id } : {}),
@@ -634,6 +761,7 @@ export class ClientAccountService {
       currency: 'IQD',
       totalCharged: toApi(fromDb(account?.total_charged)),
       totalPaid: toApi(fromDb(account?.total_paid)),
+      totalAdjusted: toApi(fromDb(account?.total_adjusted)),
       balance: toApi(fromDb(account?.balance)),
       entryCount: account?.entry_count ?? 0,
       lastEntryAt: account?.last_entry_at?.toISOString() ?? null,
@@ -659,6 +787,7 @@ export class ClientAccountService {
       ...base,
       totalCharged: toApi(sums.charged),
       totalPaid: toApi(sums.paid),
+      totalAdjusted: toApi(sums.adjusted),
       entryCount: visible.total,
     };
   }
@@ -703,6 +832,7 @@ export class ClientAccountService {
       entryDate: r.entry_date,
       type: r.entry_type,
       description: r.description,
+      dueDate: r.due_date,
       reversesEntryId: r.reverses_entry_id,
       debit: toApi(fromDb(r.debit)),
       credit: toApi(fromDb(r.credit)),
@@ -754,13 +884,15 @@ export class ClientAccountService {
     }
   }
 
-  private toOpenCharge(r: OpenChargeRow): OpenChargeDTO {
+  private toOpenCharge(r: OpenChargeRow, today: string): OpenChargeDTO {
     return {
       entryId: r.id,
       entryDate: r.entry_date,
       description: r.description,
       amount: toApi(fromDb(r.amount)),
       remaining: toApi(fromDb(r.remaining)),
+      dueDate: r.due_date,
+      overdue: r.due_date !== null && r.due_date < today,
     };
   }
 
@@ -772,6 +904,7 @@ export class ClientAccountService {
       amount: toApi(fromDb(r.amount)),
       currency: 'IQD',
       entryDate: r.entry_date,
+      dueDate: r.due_date,
       description: r.description,
       internalNote: r.internal_note,
       reversesEntryId: r.reverses_entry_id,
@@ -789,6 +922,7 @@ export class ClientAccountService {
       amount: toApi(fromDb(r.amount)),
       currency: 'IQD',
       entryDate: r.entry_date,
+      dueDate: r.due_date,
       description: r.description,
       reversesEntryId: r.reverses_entry_id,
       reversed: !!r.reversed_by_entry_id,

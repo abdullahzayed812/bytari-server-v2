@@ -75,6 +75,8 @@ export interface User {
   registrationType: RegistrationType;
   /** Last time the password hash was replaced; access tokens issued earlier are rejected. */
   passwordChangedAt: Date | null;
+  /** Permanent public ID ("ID: …" + QR) a clinic / office uses to find the account. */
+  publicCode: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -102,6 +104,8 @@ export interface PublicUser {
   veterinarianStatus: VeterinarianStatus;
   traderStatus: TraderStatus;
   registrationType: RegistrationType;
+  /** The user's own public ID (self / admin responses only — never the public directory). */
+  publicCode: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -204,6 +208,7 @@ export interface UserRow {
   trader_status: string;
   registration_type: string;
   password_changed_at?: Date | null;
+  public_code: string;
   created_at: Date;
   updated_at: Date;
 }

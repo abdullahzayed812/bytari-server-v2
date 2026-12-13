@@ -10,6 +10,7 @@ import type {
   ClientAccountService,
 } from '../application/client-account.service.js';
 import type {
+  AdjustmentBody,
   ChargeBody,
   DebtorsQuery,
   EntriesQuery,
@@ -84,6 +85,18 @@ export class ClientAccountController {
     const { organizationId, clientId } = validatedParams<AccountParams>(req);
     const body = validatedBody<PaymentBody>(req);
     const { entry, created } = await this.service.postPayment(
+      organizationId,
+      clientId,
+      body,
+      this.actor(req),
+    );
+    sendSuccess(res, entry, created ? StatusCodes.CREATED : StatusCodes.OK);
+  };
+
+  adjustment = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, clientId } = validatedParams<AccountParams>(req);
+    const body = validatedBody<AdjustmentBody>(req);
+    const { entry, created } = await this.service.postAdjustment(
       organizationId,
       clientId,
       body,

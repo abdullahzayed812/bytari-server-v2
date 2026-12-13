@@ -111,6 +111,8 @@ export interface LinkedFarmRef {
 export interface LinkedUserRef {
   id: string;
   name: string;
+  /** The user's public ID — only once the link is accepted (the design's "ID: …" badge). */
+  publicCode: string | null;
 }
 
 /** Clinic-side DTO (holds the internal clinic note — never sent to a client). */

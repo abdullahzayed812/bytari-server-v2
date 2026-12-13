@@ -30,6 +30,7 @@ export function rowToUser(row: UserRow): User {
     traderStatus: row.trader_status as TraderStatus,
     registrationType: row.registration_type as RegistrationType,
     passwordChangedAt: row.password_changed_at ?? null,
+    publicCode: row.public_code,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -60,6 +61,7 @@ export function toPublicUser(user: User, avatarUrl: string | null = null): Publi
     veterinarianStatus: user.veterinarianStatus,
     traderStatus: user.traderStatus,
     registrationType: user.registrationType,
+    publicCode: user.publicCode,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
   };

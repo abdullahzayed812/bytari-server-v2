@@ -61,6 +61,7 @@ function bootstrap(): void {
   // Time-driven "vaccination due" reminders to pet owners (idempotent).
   container.vaccinationDueNotifier.start();
   container.farmAppointmentDueNotifier.start();
+  container.clientAccountDueNotifier.start();
   container.veterinarianApprovalEmailHandler.startRetrySweep();
 
   server.listen(config.port, () => {
@@ -90,6 +91,7 @@ function bootstrap(): void {
     container.subscriptionExpiryNotifier.stop();
     container.vaccinationDueNotifier.stop();
     container.farmAppointmentDueNotifier.stop();
+    container.clientAccountDueNotifier.stop();
     container.veterinarianApprovalEmailHandler.stop();
 
     server.close((closeErr) => {

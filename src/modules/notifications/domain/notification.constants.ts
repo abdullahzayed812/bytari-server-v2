@@ -156,6 +156,10 @@ export const NOTIFICATION_TYPES = [
   'OFFICE_CUSTOMER_LEFT',
   /** → the linked client: a debt / payment / correction was posted (ids only, no amounts). */
   'CLIENT_ACCOUNT_UPDATED',
+  /** → the linked client: a debt reached its "موعد التسديد" still unpaid (ids only). */
+  'CLIENT_ACCOUNT_DUE',
+  /** → the organization's account staff: a client's debt is due today (ids only). */
+  'CLIENT_ACCOUNT_DUE_ORG',
   // admin
   'ADMIN_ANNOUNCEMENT',
   // organization → its followers (Veterinary Office Dashboard "إرسال رسالة للمتابعين")

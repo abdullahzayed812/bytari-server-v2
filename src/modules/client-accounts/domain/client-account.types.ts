@@ -10,6 +10,7 @@ export interface AccountRow {
   currency: string;
   total_charged: string;
   total_paid: string;
+  total_adjusted: string;
   balance: string;
   entry_count: number;
   last_entry_at: Date | null;
@@ -25,6 +26,8 @@ export interface EntryRow {
   amount: string;
   currency: string;
   entry_date: string;
+  /** "موعد التسديد" — CHARGE only, optional. */
+  due_date: string | null;
   description: string | null;
   internal_note: string | null;
   reverses_entry_id: string | null;
@@ -45,8 +48,10 @@ export interface EntryDTO {
   amount: string;
   currency: 'IQD';
   entryDate: string;
+  /** "موعد التسديد" of a charge, else null. */
+  dueDate: string | null;
   description: string | null;
-  /** Staff-only. */
+  /** Staff-only (an adjustment's reason lives here too). */
   internalNote: string | null;
   reversesEntryId: string | null;
   reversedByEntryId: string | null;
@@ -62,6 +67,7 @@ export interface ViewerEntryDTO {
   amount: string;
   currency: 'IQD';
   entryDate: string;
+  dueDate: string | null;
   description: string | null;
   reversesEntryId: string | null;
   reversed: boolean;
@@ -75,14 +81,20 @@ export interface OpenChargeDTO {
   description: string | null;
   amount: string;
   remaining: string;
+  /** "موعد التسديد", if one was set. */
+  dueDate: string | null;
+  /** Due date before today (business time zone) and still unpaid. */
+  overdue: boolean;
 }
 
 export interface AccountTotalsDTO {
   currency: 'IQD';
   /** Net of reversed charges. */
   totalCharged: string;
-  /** Net of reversed payments. */
+  /** Net of reversed payments — money received only. */
   totalPaid: string;
+  /** Net of reversed adjustments (discounts / write-offs). */
+  totalAdjusted: string;
   /** What the client owes now. */
   balance: string;
   entryCount: number;
@@ -116,6 +128,10 @@ export interface DebtorDTO {
   archived: boolean;
   balance: string;
   lastEntryAt: string | null;
+  /** Unpaid amount whose due date has passed (0 when none). */
+  overdueAmount: string;
+  /** Earliest due date among the unpaid charges, if any. */
+  nextDueDate: string | null;
 }
 
 export interface StatementRowDTO {
@@ -123,6 +139,7 @@ export interface StatementRowDTO {
   entryDate: string;
   type: EntryType;
   description: string | null;
+  dueDate: string | null;
   reversesEntryId: string | null;
   debit: string;
   credit: string;

@@ -67,6 +67,26 @@ export function normalizeFarmCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/[\s-]/g, '');
 }
 
+/** The user public ID alphabet / length (`users.public_code`, DB CHECK). */
+const USER_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{7}$/;
+/** QR payload of a user's own ID card (mobile `userQr.ts`). */
+export const USER_QR_PREFIX = 'bytari-user:';
+
+/**
+ * A typed or scanned user public ID, normalized — or null when `raw` is not
+ * one (an email / phone then). Accepts `bytari-user:<ID>`, "ID: <ID>", any
+ * case, spaces / dashes. Phones never match: they are longer than 7 digits.
+ */
+export function parseUserPublicCode(raw: string): string | null {
+  let v = raw.trim();
+  if (v.toLowerCase().startsWith(USER_QR_PREFIX)) v = v.slice(USER_QR_PREFIX.length);
+  v = v
+    .replace(/^id\s*:?\s*/i, '')
+    .toUpperCase()
+    .replace(/[\s-]/g, '');
+  return USER_CODE_RE.test(v) ? v : null;
+}
+
 /**
  * Phone forms an account may be stored under (E.164) for a typed number:
  * "0770 123 4567" → +9647701234567; "+964…" / "00964…" / "964…" as given.
@@ -151,19 +171,26 @@ export class ClinicClientService {
     organizationId: string,
     query: string,
   ): Promise<{
-    account: { id: string; name: string } | null;
+    account: { id: string; name: string; publicCode: string } | null;
     existing: { id: string; linkStatus: string; archived: boolean } | null;
   }> {
     const q = query.trim();
-    const candidate: AccountCandidate | null = q.includes('@')
-      ? await this.clients.findAccount({ email: q.toLowerCase() })
-      : await this.clients.findAccount({ phones: phoneCandidates(q) });
+    // The user's public ID — typed ("ID: 4K7…", any case) or scanned from their
+    // QR (`bytari-user:<ID>`) — else an exact email, else an exact phone. Never
+    // a name: a match only finds the account, and the link still needs the
+    // user's own acceptance.
+    const code = parseUserPublicCode(q);
+    const candidate: AccountCandidate | null = code
+      ? await this.clients.findAccount({ publicCode: code })
+      : q.includes('@')
+        ? await this.clients.findAccount({ email: q.toLowerCase() })
+        : await this.clients.findAccount({ phones: phoneCandidates(q) });
     if (!candidate || !(await this.isEligibleAccount(organizationId, candidate.id))) {
       return { account: null, existing: null };
     }
     const existing = await this.clients.findByOrgAndUser(organizationId, candidate.id);
     return {
-      account: { id: candidate.id, name: candidate.name },
+      account: { id: candidate.id, name: candidate.name, publicCode: candidate.publicCode },
       existing: existing
         ? { id: existing.id, linkStatus: existing.linkStatus, archived: !!existing.archivedAt }
         : null,
@@ -1097,7 +1124,9 @@ export class ClinicClientService {
           clinicNote: c.clinicNote,
           photoUrl: await this.readUrl(farm ? (consented ? farm.imageKey : null) : c.photoKey),
           linkStatus: c.linkStatus,
-          linkedUser: user ? { id: user.id, name: user.name } : null,
+          linkedUser: user
+            ? { id: user.id, name: user.name, publicCode: linked ? user.publicCode : null }
+            : null,
           // Who "تواصل → محادثة" opens a chat with: the linked account, or the
           // field's owner — only while the relationship is LINKED.
           contactUserId: linked ? (farm ? farm.ownerUserId : (c.linkedUserId ?? null)) : null,
