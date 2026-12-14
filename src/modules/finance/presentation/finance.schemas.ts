@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JOURNAL_KINDS } from '../domain/finance.constants.js';
 import { paginationQuerySchema } from '../../../shared/http/pagination.js';
 import { dateOnlySchema } from '../../../shared/validation/date-only.js';
 import { MAX_QUANTITY } from '../../sales/domain/sales.constants.js';
@@ -161,3 +162,9 @@ export const reportQuerySchema = z
     path: ['to'],
   });
 export type ReportQuery = z.infer<typeof reportQuerySchema>;
+
+/** "السجلات" — optionally one kind only. */
+export const journalQuerySchema = paginationQuerySchema.extend({
+  kind: z.enum(JOURNAL_KINDS).optional(),
+});
+export type JournalQuery = z.infer<typeof journalQuerySchema>;

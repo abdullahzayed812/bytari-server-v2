@@ -61,11 +61,16 @@ const OWNED_RESTRICT_TABLES = [
   // `client_accounts` is always empty here: an organization with ledger
   // entries is never purged (HOLDS_FINANCIAL_LEDGER below).
   'clinic_client_records',
+  // Slice C — office customers' dates / notes (before their customer).
+  'office_customer_entries',
   'client_accounts',
   'clinic_clients',
   // Inventory / finance (slices A + B): only items without any stock history,
   // suppliers without purchases and the document counters can be here —
   // anything append-only blocks the purge (FINANCIAL_HISTORY_TABLES).
+  // Saved dose calculations (slice C) are a tool log, not money: removed here
+  // (their immutability trigger admits DELETE only under `bytari.org_purge`).
+  'dose_calculations',
   'inventory_batches',
   'inventory_items',
   'suppliers',
@@ -102,6 +107,7 @@ const MEDIA_COLUMNS: ReadonlyArray<{ table: string; column: string; array?: bool
   { table: 'veterinary_store_products', column: 'primary_image_key' },
   { table: 'clinic_clients', column: 'photo_key' },
   { table: 'clinic_client_records', column: 'attachment_key' },
+  { table: 'org_receipt_settings', column: 'logo_key' },
 ];
 
 /**
@@ -248,6 +254,8 @@ export class OrganizationPurgeService {
         mediaKeys.push(...keys);
       }
 
+      // Transaction-local: lets the slice C immutable tables accept this purge only.
+      await tx.raw(`SELECT set_config('bytari.org_purge', 'on', true)`);
       for (const table of OWNED_RESTRICT_TABLES) {
         const n = await tx(table).where('organization_id', id).del();
         if (n > 0) removed[table] = n;

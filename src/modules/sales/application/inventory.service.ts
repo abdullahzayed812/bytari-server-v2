@@ -26,9 +26,17 @@ import {
   SalesAuditEntity,
   type ItemType,
 } from '../domain/sales.constants.js';
+import {
+  doseNumber,
+  validateDoseRule,
+  type DoseConcUnit,
+  type DoseProfile,
+  type DoseRule,
+} from '../domain/dose.js';
 import type {
   BatchDTO,
   BatchRow,
+  ItemDoseDTO,
   ItemDetailDTO,
   ItemDTO,
   ItemRow,
@@ -64,6 +72,39 @@ export interface ItemFields {
   packageSize?: string | null;
   notes?: string | null;
   imageKey?: string | null;
+  dose?: DoseProfileInput;
+}
+
+export interface DoseProfileInput {
+  concentration?: string | null;
+  concUnit?: DoseConcUnit | null;
+  rules: DoseRule[];
+}
+
+/**
+ * The stored dose profile: the concentration as a plain number, and every
+ * rule's "reviewed" tick kept only when the rule is complete for this item
+ * (the design's `doseReadProduct8`) — a draft can be saved, never used.
+ */
+export function normalizeDoseProfile(
+  dose: DoseProfileInput,
+  item: { itemType: string; activeIngredient: string | null },
+): { doseConcentration: string | null; doseConcUnit: DoseConcUnit | null; doseRules: DoseRule[] } {
+  const n = doseNumber(dose.concentration);
+  const profile: DoseProfile = {
+    itemType: item.itemType,
+    activeIngredient: item.activeIngredient,
+    concentration: n === null ? null : String(n),
+    concUnit: dose.concUnit ?? null,
+  };
+  return {
+    doseConcentration: profile.concentration,
+    doseConcUnit: profile.concUnit,
+    doseRules: dose.rules.map((r) => ({
+      ...r,
+      reviewed: r.reviewed && validateDoseRule(r, profile) === null,
+    })),
+  };
 }
 
 export interface CreateItemInput extends ItemFields {
@@ -247,6 +288,12 @@ export class InventoryService {
             packageSize: input.packageSize?.trim() || null,
             notes: input.notes?.trim() || null,
             imageKey: input.imageKey ?? null,
+            ...(input.dose
+              ? normalizeDoseProfile(input.dose, {
+                  itemType: input.itemType,
+                  activeIngredient: input.activeIngredient?.trim() || null,
+                })
+              : { doseConcentration: null, doseConcUnit: null, doseRules: [] }),
             createdByUserId: actor.principal.userId,
             createdByName: author,
             clientRequestId: input.clientRequestId ?? null,
@@ -339,6 +386,18 @@ export class InventoryService {
       if (input.imageKey !== undefined) {
         previousImage = item.image_key;
         patch.imageKey = input.imageKey;
+      }
+      if (input.dose !== undefined) {
+        Object.assign(
+          patch,
+          normalizeDoseProfile(input.dose, {
+            itemType: patch.itemType ?? item.item_type,
+            activeIngredient:
+              patch.activeIngredient !== undefined
+                ? patch.activeIngredient
+                : item.active_ingredient,
+          }),
+        );
       }
       await this.repo.updateItem(itemId, patch, tx);
       await this.recordAudit(tx, SalesAuditAction.ITEM_UPDATED, itemId, actor, organizationId, {
@@ -569,7 +628,8 @@ export class InventoryService {
     }
   }
 
-  private async assertUploadedImage(storageKey: string): Promise<void> {
+  /** An uploaded organization image (also the receipt logo of slice C). */
+  async assertUploadedImage(storageKey: string): Promise<void> {
     if (!storageKey.startsWith(`${StoragePrefix.organizationFiles}/`)) {
       throw new BadRequestError('storage key does not belong to organization uploads', {
         code: ErrorCode.STORAGE_KEY_MISMATCH,
@@ -582,6 +642,11 @@ export class InventoryService {
       });
     }
     this.assertImage(head.contentType ?? '', head.size);
+  }
+
+  /** A readable URL of an organization image (public or signed). */
+  async imageUrl(key: string | null): Promise<string | null> {
+    return this.readUrl(key);
   }
 
   private async readUrl(key: string | null): Promise<string | null> {
@@ -646,6 +711,7 @@ export class InventoryService {
       packageSize: r.package_size,
       notes: r.notes,
       imageUrl: await this.readUrl(r.image_key),
+      dose: toDoseDTO(r),
       archived: !!r.archived_at,
       totalQuantity: total,
       batchCount: Number(r.batch_count ?? 0),
@@ -690,4 +756,23 @@ export class InventoryService {
       createdAt: m.created_at.toISOString(),
     };
   }
+}
+
+/** The item's dose profile with each rule's validity (the calculator offers `usable` rules only). */
+export function toDoseDTO(r: ItemRow): ItemDoseDTO {
+  const concentration = r.dose_concentration === null ? null : String(Number(r.dose_concentration));
+  const profile: DoseProfile = {
+    itemType: r.item_type,
+    activeIngredient: r.active_ingredient,
+    concentration,
+    concUnit: r.dose_conc_unit,
+  };
+  return {
+    concentration,
+    concUnit: r.dose_conc_unit,
+    rules: (r.dose_rules ?? []).map((rule) => {
+      const issue = validateDoseRule(rule, profile);
+      return { ...rule, issue, usable: rule.reviewed && issue === null };
+    }),
+  };
 }

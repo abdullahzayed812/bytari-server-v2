@@ -174,6 +174,10 @@ export const ORG_PERMISSION_KEYS = [
   'expense.read',
   'expense.manage',
   'finance.report.read',
+  // Slice C — "سجل النشاط" (who did what in this organization) and
+  // "إعدادات الوصل" (receipt template / colours / logo). No role by default.
+  'org.activity.read',
+  'receipt.settings.manage',
   // --- Veterinary Syndicates / Unions — SYNDICATE organizations ---
   // A syndicate (main or subordinate/branch) has NO self-service creation —
   // an ADMIN creates it directly and becomes its OWNER, then assigns
@@ -331,6 +335,8 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'expense.read': 'View the organization’s expenses',
   'expense.manage': 'Record and remove expenses',
   'finance.report.read': 'View sales, cost, expense and profit reports',
+  'org.activity.read': 'View the organization’s staff activity log',
+  'receipt.settings.manage': 'Change the receipt template, colours and logo',
   'clinic.medical.vaccination.manage':
     'Record group vaccinations and reminders for breeders and fields',
   'clinic.medical.lab.request': 'Request laboratory tests for breeders and fields',

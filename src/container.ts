@@ -68,6 +68,7 @@ import {
   FinanceRepository,
   FinanceService,
 } from './modules/finance/index.js';
+import { OrgToolsRepository, OrgToolsService } from './modules/org-tools/index.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -362,6 +363,7 @@ export interface Container {
   salesService: SalesService;
   financeService: FinanceService;
   financeReportService: FinanceReportService;
+  orgToolsService: OrgToolsService;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -935,6 +937,16 @@ export function createContainer(deps: ContainerDeps): Container {
     (userId) => clinicClientService.userDisplayName(userId),
     logger,
   );
+  // Slice C org tools: dose history, receipt template, activity log, office dates / notes.
+  const orgToolsService = new OrgToolsService(
+    db,
+    new OrgToolsRepository(db),
+    inventoryService,
+    objectStorage,
+    auditService,
+    (userId) => clinicClientService.userDisplayName(userId),
+    logger,
+  );
   const salesService = new SalesService(
     db,
     salesRepository,
@@ -943,6 +955,7 @@ export function createContainer(deps: ContainerDeps): Container {
     clinicClientService,
     organizationRepository,
     auditService,
+    (organizationId) => orgToolsService.getReceiptSettings(organizationId),
     logger,
   );
   // … purchases, suppliers, expenses, reports and alerts (finance slice B).
@@ -957,6 +970,7 @@ export function createContainer(deps: ContainerDeps): Container {
   const financeReportService = new FinanceReportService(
     new FinanceReportRepository(db),
     inventoryService,
+    (organizationId) => orgToolsService.upcomingDates(organizationId),
   );
 
   // --- veterinary care (Phase 5) -----------------------------
@@ -1937,6 +1951,7 @@ export function createContainer(deps: ContainerDeps): Container {
     salesService,
     financeService,
     financeReportService,
+    orgToolsService,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

@@ -19,6 +19,7 @@ import {
   ReportPermission,
   SupplierPermission,
 } from '../domain/finance.constants.js';
+import { JOURNAL_READ_PERMISSIONS } from '../application/finance-report.service.js';
 import { FinanceController } from './finance.controller.js';
 import {
   createExpenseBodySchema,
@@ -27,6 +28,7 @@ import {
   createSupplierBodySchema,
   expenseParamsSchema,
   expensesQuerySchema,
+  journalQuerySchema,
   orgParamsSchema,
   purchaseParamsSchema,
   purchaseReturnsQuerySchema,
@@ -43,7 +45,35 @@ const ALERT_PERMISSIONS = [
   InventoryPermission.READ,
   ClientAccountPermission.READ,
   SupplierPermission.READ,
+  // Slice C: an office's customer dates ("المواعيد والتذكيرات").
+  'office.customer.read',
 ];
+
+/**
+ * Any one of `permissions` (same ACTIVE-organization rule as `authorizeOrg`).
+ * MUST run after `withOrganization`. Shared by the finance and org-tools routes.
+ */
+export function createAnyOrgPermissionGuard(
+  c: Container,
+): (permissions: readonly string[]) => RequestHandler {
+  return (permissions) =>
+    asyncHandler(async (req, _res, next) => {
+      const principal = requireAuth(req);
+      const org = requireOrganization(req);
+      if (!c.authorizationService.isAdmin(principal) && org.status !== 'ACTIVE') {
+        throw new ForbiddenError(
+          `Organization is ${org.status.toLowerCase()} — operations are restricted`,
+          { code: ErrorCode.ORGANIZATION_NOT_ACTIVE },
+        );
+      }
+      for (const p of permissions) {
+        if (await c.authorizationService.canInOrganization(principal, p, org.id)) return next();
+      }
+      throw new ForbiddenError('Missing required organization permission', {
+        code: ErrorCode.PERMISSION_DENIED,
+      });
+    });
+}
 
 /**
  * `/organizations/:organizationId/{suppliers,purchases,purchase-returns,
@@ -67,24 +97,7 @@ export function createOrgFinanceRouter(c: Container): Router {
     authorizeOrg(permission),
     activeSubscription,
   ];
-  /** Any one of `permissions` (same ACTIVE-organization rule as authorizeOrg). */
-  const anyOf = (permissions: readonly string[]): RequestHandler =>
-    asyncHandler(async (req, _res, next) => {
-      const principal = requireAuth(req);
-      const org = requireOrganization(req);
-      if (!c.authorizationService.isAdmin(principal) && org.status !== 'ACTIVE') {
-        throw new ForbiddenError(
-          `Organization is ${org.status.toLowerCase()} — operations are restricted`,
-          { code: ErrorCode.ORGANIZATION_NOT_ACTIVE },
-        );
-      }
-      for (const p of permissions) {
-        if (await c.authorizationService.canInOrganization(principal, p, org.id)) return next();
-      }
-      throw new ForbiddenError('Missing required organization permission', {
-        code: ErrorCode.PERMISSION_DENIED,
-      });
-    });
+  const anyOf = createAnyOrgPermissionGuard(c);
 
   const base = '/:organizationId';
   const r = Router();
@@ -203,6 +216,17 @@ export function createOrgFinanceRouter(c: Container): Router {
     anyOf(ALERT_PERMISSIONS),
     activeSubscription,
     asyncHandler(ctrl.alerts),
+  );
+  // "السجلات" — each movement kind filtered by its own read permission.
+  r.get(
+    `${base}/finance/journal`,
+    c.authenticate,
+    validate({ params: orgParamsSchema, query: journalQuerySchema }),
+    withOrganization,
+    withSalesOrg,
+    anyOf(JOURNAL_READ_PERMISSIONS),
+    activeSubscription,
+    asyncHandler(ctrl.journal),
   );
   return r;
 }

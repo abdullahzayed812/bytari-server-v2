@@ -2,6 +2,15 @@ import { z } from 'zod';
 import { paginationQuerySchema } from '../../../shared/http/pagination.js';
 import { dateOnlySchema } from '../../../shared/validation/date-only.js';
 import {
+  DOSE_BASES,
+  DOSE_CONC_UNITS,
+  DOSE_ROUTES,
+  DOSE_SPECIES,
+  DOSE_UNITS,
+  dosePositive,
+  MAX_DOSE_RULES,
+} from '../domain/dose.js';
+import {
   ITEM_TYPES,
   MAX_PRICE,
   MAX_QUANTITY,
@@ -52,6 +61,49 @@ const optText = (max: number): z.ZodType<string | null | undefined, z.ZodTypeDef
     .optional()
     .transform((v) => (v ? v : v === undefined ? undefined : null));
 
+const draftText = (max: number): z.ZodDefault<z.ZodString> =>
+  z.string().trim().max(max).default('');
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- the inferred zod type keeps the literal union
+const orEmpty = <T extends readonly [string, ...string[]]>(values: T) =>
+  z.union([z.enum(values), z.literal('')]).default('');
+
+/** One regimen; drafts may be incomplete — `reviewed` is re-derived on save. */
+export const doseRuleSchema = z
+  .object({
+    species: orEmpty(DOSE_SPECIES),
+    route: orEmpty(DOSE_ROUTES),
+    indication: draftText(200),
+    dose: draftText(20),
+    unit: orEmpty(DOSE_UNITS),
+    basis: orEmpty(DOSE_BASES),
+    frequency: draftText(10),
+    days: draftText(10),
+    source: draftText(300),
+    warnings: draftText(1000),
+    withdrawMeat: draftText(100),
+    withdrawMilk: draftText(100),
+    withdrawEgg: draftText(100),
+    reviewed: z.boolean().default(false),
+  })
+  .strict();
+
+/** The item's dose profile, replaced as a whole. */
+export const doseProfileSchema = z
+  .object({
+    concentration: z
+      .string()
+      .trim()
+      .max(20)
+      .nullable()
+      .optional()
+      .transform((v) => (v ? v : null))
+      .refine((v) => v === null || dosePositive(v), 'Expected a positive number'),
+    concUnit: z.enum(DOSE_CONC_UNITS).nullable().optional().default(null),
+    rules: z.array(doseRuleSchema).max(MAX_DOSE_RULES).default([]),
+  })
+  .strict();
+export type DoseProfileBody = z.infer<typeof doseProfileSchema>;
+
 const itemFields = {
   name: z.string().trim().min(1).max(160),
   /** The design's required "نوع المادة" — refused when missing. */
@@ -67,6 +119,7 @@ const itemFields = {
   packageSize: optText(80),
   notes: optText(1000),
   imageKey: z.string().min(1).max(500).nullable().optional(),
+  dose: doseProfileSchema.optional(),
 };
 
 const batchFields = {
@@ -101,6 +154,7 @@ export const updateItemBodySchema = z
     packageSize: itemFields.packageSize,
     notes: itemFields.notes,
     imageKey: itemFields.imageKey,
+    dose: itemFields.dose,
     expectedVersion: z.number().int().min(1).optional(),
   })
   .strict();

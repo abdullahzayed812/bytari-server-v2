@@ -23,6 +23,7 @@ import {
 import type {
   ClientItemDTO,
   ReceiptDTO,
+  ReceiptThemeDTO,
   ReceiptLineDTO,
   ReceiptLineRow,
   ReceiptRow,
@@ -95,6 +96,8 @@ export class SalesService {
     private readonly clients: ClinicClientService,
     private readonly organizations: OrganizationRepository,
     private readonly audit: AuditService,
+    /** Slice C "إعدادات الوصل": the seller's paper theme, shown to the client too. */
+    private readonly receiptTheme: (organizationId: string) => Promise<ReceiptThemeDTO>,
     logger: Logger,
   ) {
     this.log = logger.child({ component: 'sales-service' });
@@ -687,8 +690,9 @@ export class SalesService {
     relationId: string,
     page: number,
     pageSize: number,
-  ): Promise<{ items: ViewerReceiptDTO[]; total: number }> {
+  ): Promise<{ items: ViewerReceiptDTO[]; total: number; paper: ReceiptThemeDTO }> {
     const client = await this.viewerClient(userId, relationId, 'finreceipts');
+    const paper = await this.receiptTheme(client.organizationId);
     const { items, total } = await this.repo.listReceipts(client.organizationId, {
       clientId: client.id,
       page,
@@ -728,6 +732,7 @@ export class SalesService {
         };
       }),
       total,
+      paper,
     };
   }
 

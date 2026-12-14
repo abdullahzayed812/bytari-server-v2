@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import type { JournalKind } from '../domain/finance.constants.js';
 
 export interface Period {
   /** Inclusive business dates; null = unbounded. */
@@ -55,6 +56,64 @@ function bounds(col: string, p: Period, binds: Array<string | number>): string {
  * never mixed with cost — revenue is what was sold (cash or debt), cost is
  * the cost snapshotted on each sold line.
  */
+export interface JournalRow {
+  kind: JournalKind;
+  id: string;
+  entry_date: string;
+  doc_no: number | null;
+  party: string | null;
+  description: string | null;
+  amount: string;
+  ref_id: string | null;
+  reversed: boolean;
+  created_by_name: string;
+  created_at: Date;
+}
+
+const JOURNAL_COLUMNS =
+  'kind, id, entry_date, doc_no, party, description, amount, ref_id, reversed, created_by_name, created_at';
+
+/** One SELECT per journal kind — every one scoped to the organization (`?` = org id). */
+const JOURNAL_SOURCES: Record<JournalKind, string> = {
+  SALE: `SELECT 'SALE' AS kind, r.id, r.sale_date AS entry_date, r.receipt_no AS doc_no,
+                COALESCE(c.display_name, r.customer_name) AS party, r.note AS description,
+                r.total AS amount, r.client_id AS ref_id, false AS reversed,
+                r.created_by_name, r.created_at
+           FROM sales_receipts r LEFT JOIN clinic_clients c ON c.id = r.client_id
+          WHERE r.organization_id = ?`,
+  SALE_RETURN: `SELECT 'SALE_RETURN', x.id, x.return_date, x.return_no,
+                       COALESCE(c.display_name, r.customer_name), x.reason,
+                       x.total, x.receipt_id, false, x.created_by_name, x.created_at
+                  FROM sales_returns x
+                  JOIN sales_receipts r ON r.id = x.receipt_id
+                  LEFT JOIN clinic_clients c ON c.id = x.client_id
+                 WHERE x.organization_id = ?`,
+  CLIENT_PAYMENT: `SELECT 'CLIENT_PAYMENT', e.id, e.entry_date, NULL::int,
+                          c.display_name, e.description, e.amount, e.client_id,
+                          EXISTS (SELECT 1 FROM client_account_entries rv WHERE rv.reverses_entry_id = e.id),
+                          e.created_by_name, e.created_at
+                     FROM client_account_entries e JOIN clinic_clients c ON c.id = e.client_id
+                    WHERE e.organization_id = ? AND e.entry_type = 'PAYMENT' AND e.source_type IS NULL`,
+  PURCHASE: `SELECT 'PURCHASE', p.id, p.purchase_date, p.purchase_no,
+                    p.supplier_name, p.note, p.total, p.id, false, p.created_by_name, p.created_at
+               FROM purchase_invoices p
+              WHERE p.organization_id = ?`,
+  PURCHASE_RETURN: `SELECT 'PURCHASE_RETURN', x.id, x.return_date, x.return_no,
+                           p.supplier_name, x.reason, x.total, x.purchase_id, false,
+                           x.created_by_name, x.created_at
+                      FROM purchase_returns x JOIN purchase_invoices p ON p.id = x.purchase_id
+                     WHERE x.organization_id = ?`,
+  SUPPLIER_PAYMENT: `SELECT 'SUPPLIER_PAYMENT', e.id, e.entry_date, NULL::int,
+                            s.name, e.description, e.amount, e.supplier_id, false,
+                            e.created_by_name, e.created_at
+                       FROM supplier_account_entries e JOIN suppliers s ON s.id = e.supplier_id
+                      WHERE e.organization_id = ? AND e.type = 'PAYMENT'`,
+  EXPENSE: `SELECT 'EXPENSE', x.id, x.expense_date, NULL::int, NULL, x.description,
+                   x.amount, NULL::uuid, false, x.created_by_name, x.created_at
+              FROM org_expenses x
+             WHERE x.organization_id = ? AND x.deleted_at IS NULL`,
+};
+
 export class FinanceReportRepository {
   constructor(private readonly db: Knex) {}
 
@@ -236,5 +295,36 @@ export class FinanceReportRepository {
       [organizationId, until, limit],
     );
     return res.rows;
+  }
+
+  /**
+   * "السجلات" — every recorded money movement of the given kinds, newest first.
+   * `kinds` is already reduced to what the caller may read.
+   */
+  async journal(
+    organizationId: string,
+    kinds: readonly JournalKind[],
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: JournalRow[]; total: number }> {
+    if (kinds.length === 0) return { items: [], total: 0 };
+    const union = kinds
+      .map((k) => `SELECT * FROM (${JOURNAL_SOURCES[k]}) AS s(${JOURNAL_COLUMNS})`)
+      .join('\n UNION ALL \n');
+    const binds = kinds.map(() => organizationId);
+    const countRes = await this.db.raw<{ rows: Array<{ count: string }> }>(
+      `SELECT count(*)::text AS count FROM (${union}) j`,
+      binds,
+    );
+    const res = await this.db.raw<{ rows: JournalRow[] }>(
+      `SELECT j.kind, j.id, to_char(j.entry_date, 'YYYY-MM-DD') AS entry_date, j.doc_no,
+              j.party, j.description, j.amount::text AS amount, j.ref_id, j.reversed,
+              j.created_by_name, j.created_at
+         FROM (${union}) j
+        ORDER BY j.entry_date DESC, j.created_at DESC, j.id DESC
+        LIMIT ? OFFSET ?`,
+      [...binds, pageSize, (page - 1) * pageSize],
+    );
+    return { items: res.rows, total: Number(countRes.rows[0]?.count ?? 0) };
   }
 }

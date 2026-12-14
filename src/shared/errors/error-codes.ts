@@ -341,6 +341,12 @@ export const ErrorCode = {
   PURCHASE_BATCH_EXPIRY_MISMATCH: 'PURCHASE_BATCH_EXPIRY_MISMATCH',
   /** A finance request id reused with different content (purchase, payment, expense). */
   FINANCE_REQUEST_REUSED: 'FINANCE_REQUEST_REUSED',
+  /** The chosen dose regimen is not reviewed / complete, or not for this mode. */
+  DOSE_RULE_NOT_USABLE: 'DOSE_RULE_NOT_USABLE',
+  /** The chosen batch has expired — the calculation is blocked ("الحساب محجوب"). */
+  DOSE_BATCH_EXPIRED: 'DOSE_BATCH_EXPIRED',
+  /** The calculation inputs are missing or impossible (details[0].rule = the reason). */
+  DOSE_INPUT_INVALID: 'DOSE_INPUT_INVALID',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

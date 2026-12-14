@@ -5,6 +5,7 @@ import { sendSuccess } from '../../../shared/http/response.js';
 import { validatedBody, validatedParams, validatedQuery } from '../../../shared/http/validate.js';
 import { auditContextFromRequest } from '../../audit/audit-context.js';
 import { requireAuth } from '../../auth/authenticate.middleware.js';
+import { requireOrganization } from '../../organizations/presentation/organization.middleware.js';
 import type { SalesActor } from '../../sales/application/inventory.service.js';
 import type { FinanceReportService } from '../application/finance-report.service.js';
 import type { FinanceService } from '../application/finance.service.js';
@@ -14,6 +15,7 @@ import type {
   CreatePurchaseReturnBody,
   CreateSupplierBody,
   ExpensesQuery,
+  JournalQuery,
   PurchaseReturnsQuery,
   PurchasesQuery,
   ReportQuery,
@@ -165,6 +167,16 @@ export class FinanceController {
 
   alerts = async (req: Request, res: Response): Promise<void> => {
     const { organizationId } = validatedParams<OrgParams>(req);
-    sendSuccess(res, await this.reports.alerts(organizationId, requireAuth(req)));
+    sendSuccess(
+      res,
+      await this.reports.alerts(organizationId, requireAuth(req), requireOrganization(req).type),
+    );
+  };
+
+  journal = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    const q = validatedQuery<JournalQuery>(req);
+    const { items, total, kinds } = await this.reports.journal(organizationId, requireAuth(req), q);
+    sendSuccess(res, items, StatusCodes.OK, { ...pageMeta(q.page, q.pageSize, total), kinds });
   };
 }

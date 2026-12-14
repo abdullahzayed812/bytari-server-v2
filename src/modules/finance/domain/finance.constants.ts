@@ -66,3 +66,15 @@ export const FinanceAuditEntity = {
 } as const;
 
 export const FinanceCounter = { PURCHASE: 'PURCHASE', PURCHASE_RETURN: 'PURCHASE_RETURN' } as const;
+
+/** "السجلات" (V47 `recordsPage`): the kinds of recorded money movement. */
+export const JOURNAL_KINDS = [
+  'SALE',
+  'SALE_RETURN',
+  'CLIENT_PAYMENT',
+  'PURCHASE',
+  'PURCHASE_RETURN',
+  'SUPPLIER_PAYMENT',
+  'EXPENSE',
+] as const;
+export type JournalKind = (typeof JOURNAL_KINDS)[number];

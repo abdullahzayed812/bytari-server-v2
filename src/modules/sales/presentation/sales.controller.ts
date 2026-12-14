@@ -227,12 +227,12 @@ export class SalesController {
   viewerReceipts = async (req: Request, res: Response): Promise<void> => {
     const { relationId } = validatedParams<ViewerParams>(req);
     const q = validatedQuery<PageQuery>(req);
-    const { items, total } = await this.sales.viewerReceipts(
+    const { items, total, paper } = await this.sales.viewerReceipts(
       requireAuth(req).userId,
       relationId,
       q.page,
       q.pageSize,
     );
-    sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
+    sendSuccess(res, items, StatusCodes.OK, { ...pageMeta(q.page, q.pageSize, total), paper });
   };
 }

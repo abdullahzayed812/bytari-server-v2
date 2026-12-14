@@ -49,6 +49,7 @@ import {
 } from '../modules/client-accounts/index.js';
 import { createMySalesRouter, createOrgSalesRouter } from '../modules/sales/index.js';
 import { createOrgFinanceRouter } from '../modules/finance/index.js';
+import { createOrgToolsRouter } from '../modules/org-tools/index.js';
 import {
   createAdminPoultrySupervisionRouter,
   createFarmRouter,
@@ -202,6 +203,8 @@ export function createApiRouter(c: Container): Router {
   // Inventory, sales receipts & returns (clinics + offices) and the client's own receipts.
   router.use('/organizations', createOrgSalesRouter(c));
   router.use('/organizations', createOrgFinanceRouter(c));
+  // Slice C: dose history, receipt template, activity log, office dates / notes.
+  router.use('/organizations', createOrgToolsRouter(c));
   router.use('/me/client-sales', createMySalesRouter(c));
 
   // Clinic Dashboard: stats summary + the clinic-visible animal profile

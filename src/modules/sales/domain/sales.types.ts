@@ -1,3 +1,4 @@
+import type { DoseConcUnit, DoseRule, DoseRuleIssue } from './dose.js';
 import type { ItemType, MovementKind, PaymentMethod } from './sales.constants.js';
 
 // ---------------------------------------------------------------------------
@@ -20,6 +21,10 @@ export interface ItemRow {
   package_size: string | null;
   notes: string | null;
   image_key: string | null;
+  /** Slice C — the dose profile ("المعلومات الدوائية والجرعات"). */
+  dose_concentration: string | null;
+  dose_conc_unit: DoseConcUnit | null;
+  dose_rules: DoseRule[];
   archived_at: Date | null;
   created_by_name: string;
   client_request_id: string | null;
@@ -170,6 +175,7 @@ export interface ItemDTO {
   packageSize: string | null;
   notes: string | null;
   imageUrl: string | null;
+  dose: ItemDoseDTO;
   archived: boolean;
   totalQuantity: number;
   batchCount: number;
@@ -182,6 +188,19 @@ export interface ItemDTO {
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One stored regimen + whether the calculator may use it (reviewed AND valid). */
+export interface DoseRuleDTO extends DoseRule {
+  /** The first problem (`validateDoseRule`), null when complete. */
+  issue: DoseRuleIssue | null;
+  usable: boolean;
+}
+
+export interface ItemDoseDTO {
+  concentration: string | null;
+  concUnit: DoseConcUnit | null;
+  rules: DoseRuleDTO[];
 }
 
 export interface MovementDTO {
@@ -294,6 +313,17 @@ export interface ClientItemDTO {
 }
 
 /** A receipt as the client (breeder / field owner / office customer) sees it. */
+/** The seller's receipt template (slice C "إعدادات الوصل"); `logoUrl` null → the org logo. */
+export interface ReceiptThemeDTO {
+  template: string;
+  lineColor: string;
+  secondaryColor: string;
+  softColor: string;
+  bgColor: string;
+  logoUrl: string | null;
+  hasCustomLogo: boolean;
+}
+
 export interface ViewerReceiptDTO {
   id: string;
   receiptNo: number;

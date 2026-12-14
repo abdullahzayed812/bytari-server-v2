@@ -1,5 +1,5 @@
 import type { ItemType } from '../../sales/domain/sales.constants.js';
-import type { ExpenseCategory, SupplierEntryType } from './finance.constants.js';
+import type { ExpenseCategory, JournalKind, SupplierEntryType } from './finance.constants.js';
 
 // --- rows ---------------------------------------------------------------------
 
@@ -246,7 +246,7 @@ export interface FinanceReportDTO {
   topItems: Array<{ name: string; quantity: number; amount: string }>;
 }
 
-export type AlertKind = 'STOCK' | 'CLIENT_DUE' | 'SUPPLIER_DUE';
+export type AlertKind = 'STOCK' | 'CLIENT_DUE' | 'SUPPLIER_DUE' | 'DATE';
 
 export interface FinanceAlertDTO {
   kind: AlertKind;
@@ -263,6 +263,9 @@ export interface FinanceAlertDTO {
   clientId: string | null;
   receiptNo: number | null;
   itemType: ItemType | null;
+  /** DATE (slice C, offices): the customer's name and the appointment time. */
+  clientName?: string | null;
+  time?: string | null;
 }
 
 export interface FinanceAlertsDTO {
@@ -270,4 +273,25 @@ export interface FinanceAlertsDTO {
   stock: FinanceAlertDTO[];
   clientDues: FinanceAlertDTO[];
   supplierDues: FinanceAlertDTO[];
+  /** V47 `datesNext`: office customers' dates in the next 7 days / reminders due. */
+  dates: FinanceAlertDTO[];
+}
+
+/** "السجلات" — one recorded money movement. */
+export interface JournalEntryDTO {
+  kind: JournalKind;
+  id: string;
+  date: string;
+  /** Receipt / return / purchase number; null for payments and expenses. */
+  number: number | null;
+  /** Customer / supplier name; null for expenses. */
+  party: string | null;
+  description: string | null;
+  amount: string;
+  /** What the row opens: SALE → client, SALE_RETURN → receipt, PURCHASE(_RETURN) → purchase, payments → client / supplier. */
+  refId: string | null;
+  /** A customer payment that was later reversed. */
+  reversed: boolean;
+  createdByName: string;
+  createdAt: string;
 }

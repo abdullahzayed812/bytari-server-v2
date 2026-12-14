@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { whereTextSearch } from '../../../shared/database/search.js';
+import type { DoseRule } from '../domain/dose.js';
 import {
   DEFAULT_LOW_STOCK_THRESHOLD,
   type ItemType,
@@ -50,6 +51,9 @@ export interface ItemInsert {
   packageSize: string | null;
   notes: string | null;
   imageKey: string | null;
+  doseConcentration: string | null;
+  doseConcUnit: string | null;
+  doseRules: DoseRule[];
   createdByUserId: string;
   createdByName: string;
   clientRequestId: string | null;
@@ -281,6 +285,9 @@ export class SalesRepository {
         package_size: input.packageSize,
         notes: input.notes,
         image_key: input.imageKey,
+        dose_concentration: input.doseConcentration,
+        dose_conc_unit: input.doseConcUnit,
+        dose_rules: JSON.stringify(input.doseRules),
         created_by_user_id: input.createdByUserId,
         created_by_name: input.createdByName,
         client_request_id: input.clientRequestId,
@@ -303,10 +310,13 @@ export class SalesRepository {
       packageSize: 'package_size',
       notes: 'notes',
       imageKey: 'image_key',
+      doseConcentration: 'dose_concentration',
+      doseConcUnit: 'dose_conc_unit',
     };
     for (const [k, col] of Object.entries(map)) {
       if (k in patch) cols[col] = (patch as Record<string, unknown>)[k];
     }
+    if (patch.doseRules !== undefined) cols.dose_rules = JSON.stringify(patch.doseRules);
     if (patch.salePrice !== undefined) cols.sale_price = patch.salePrice.toString();
     if (patch.purchasePrice !== undefined) {
       cols.purchase_price = patch.purchasePrice === null ? null : patch.purchasePrice.toString();

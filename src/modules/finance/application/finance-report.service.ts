@@ -2,22 +2,44 @@ import { businessToday } from '../../../shared/time/business-date.js';
 import type { AuthPrincipal } from '../../authorization/authorization.types.js';
 import { ClientAccountPermission } from '../../client-accounts/domain/client-account.constants.js';
 import { addDays, InventoryService } from '../../sales/application/inventory.service.js';
-import { InventoryPermission } from '../../sales/domain/sales.constants.js';
+import { InventoryPermission, SalePermission } from '../../sales/domain/sales.constants.js';
+import type { OfficeEntryDTO } from '../../org-tools/domain/org-tools.types.js';
 import {
   DUE_SOON_DAYS,
+  ExpensePermission,
+  JOURNAL_KINDS,
+  PurchasePermission,
   SupplierPermission,
   TOP_ITEMS,
   type ExpenseCategory,
+  type JournalKind,
 } from '../domain/finance.constants.js';
 import type {
   FinanceAlertDTO,
   FinanceAlertsDTO,
   FinanceReportDTO,
+  JournalEntryDTO,
 } from '../domain/finance.types.js';
 import type {
   FinanceReportRepository,
   Period,
 } from '../infrastructure/finance-report.repository.js';
+
+/** The permission that shows each "السجلات" kind ("بحسب النوع المتاح"). */
+const JOURNAL_PERMISSION: Record<JournalKind, string> = {
+  SALE: SalePermission.READ,
+  SALE_RETURN: SalePermission.READ,
+  CLIENT_PAYMENT: ClientAccountPermission.READ,
+  PURCHASE: PurchasePermission.READ,
+  PURCHASE_RETURN: PurchasePermission.READ,
+  SUPPLIER_PAYMENT: SupplierPermission.READ,
+  EXPENSE: ExpensePermission.READ,
+};
+
+/** Holders of any of these see "السجلات" (each kind still filtered). */
+export const JOURNAL_READ_PERMISSIONS = [...new Set(Object.values(JOURNAL_PERMISSION))];
+
+const OFFICE_CUSTOMER_READ = 'office.customer.read';
 
 const ALERT_ROWS = 100;
 
@@ -43,7 +65,38 @@ export class FinanceReportService {
   constructor(
     private readonly repo: FinanceReportRepository,
     private readonly inventory: InventoryService,
+    /** Slice C: an office's upcoming customer dates (`OrgToolsService.upcomingDates`). */
+    private readonly officeDates: (organizationId: string) => Promise<OfficeEntryDTO[]>,
   ) {}
+
+  /** "السجلات": the movements the caller may read, newest first (`kind` narrows to one). */
+  async journal(
+    organizationId: string,
+    principal: AuthPrincipal,
+    q: { kind?: JournalKind; page: number; pageSize: number },
+  ): Promise<{ items: JournalEntryDTO[]; total: number; kinds: JournalKind[] }> {
+    const caps = await this.inventory.caps(principal, organizationId);
+    const kinds = JOURNAL_KINDS.filter((k) => InventoryService.has(caps, JOURNAL_PERMISSION[k]));
+    const wanted = q.kind ? kinds.filter((k) => k === q.kind) : kinds;
+    const { items, total } = await this.repo.journal(organizationId, wanted, q.page, q.pageSize);
+    return {
+      kinds,
+      total,
+      items: items.map((r) => ({
+        kind: r.kind,
+        id: r.id,
+        date: r.entry_date,
+        number: r.doc_no === null ? null : Number(r.doc_no),
+        party: r.party,
+        description: r.description,
+        amount: num(r.amount).toString(),
+        refId: r.ref_id,
+        reversed: r.reversed,
+        createdByName: r.created_by_name,
+        createdAt: r.created_at.toISOString(),
+      })),
+    };
+  }
 
   async report(organizationId: string, period: Period): Promise<FinanceReportDTO> {
     const [t, byCategory, top, customerDebt, supplierDebt] = await Promise.all([
@@ -83,7 +136,11 @@ export class FinanceReportService {
     };
   }
 
-  async alerts(organizationId: string, principal: AuthPrincipal): Promise<FinanceAlertsDTO> {
+  async alerts(
+    organizationId: string,
+    principal: AuthPrincipal,
+    organizationType: string,
+  ): Promise<FinanceAlertsDTO> {
     const caps = await this.inventory.caps(principal, organizationId);
     const today = businessToday();
     const until = addDays(today, DUE_SOON_DAYS);
@@ -156,11 +213,36 @@ export class FinanceReportService {
       }
     }
 
+    const dates: FinanceAlertDTO[] = [];
+    if (
+      organizationType === 'VETERINARY_OFFICE' &&
+      InventoryService.has(caps, OFFICE_CUSTOMER_READ)
+    ) {
+      for (const d of await this.officeDates(organizationId)) {
+        dates.push({
+          kind: 'DATE',
+          id: d.id,
+          title: d.title,
+          flags: [d.date === today ? 'TODAY' : d.reminderDue ? 'REMINDER_DUE' : 'UPCOMING'],
+          quantity: null,
+          date: d.date,
+          amount: null,
+          overdue: false,
+          clientId: d.clientId,
+          receiptNo: null,
+          itemType: null,
+          clientName: d.clientName ?? null,
+          time: d.time,
+        });
+      }
+    }
+
     return {
-      total: stock.length + clientDues.length + supplierDues.length,
+      total: stock.length + clientDues.length + supplierDues.length + dates.length,
       stock,
       clientDues,
       supplierDues,
+      dates,
     };
   }
 }
