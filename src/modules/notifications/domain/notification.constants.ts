@@ -139,7 +139,7 @@ export const NOTIFICATION_TYPES = [
   // about them. Kept so historical notification rows stay valid.
   'MEDICAL_RECORD_ADDED',
   // Clinic Dashboard V36 — breeders / fields relationships
-  /** A clinic asks the account (breeder) or the farm owner (field) to link. */
+  /** A clinic linked the account (breeder) or the farm owner's field — immediate, no acceptance. */
   'CLINIC_LINK_REQUESTED',
   /** → the clinic owner: the breeder / farm owner accepted, refused or left. */
   'CLINIC_LINK_ACCEPTED',
@@ -148,7 +148,7 @@ export const NOTIFICATION_TYPES = [
   /** → the linked breeder / field owner: the clinic shared a record (no medical content in the push). */
   'CLINIC_RECORD_SHARED',
   // Veterinary Office Dashboard V47 — customers ("الزبائن")
-  /** An office asks the account to link to its customer file. */
+  /** An office linked the account to its customer file — immediate, no acceptance. */
   'OFFICE_LINK_REQUESTED',
   /** → the office owner: the customer accepted, refused or left. */
   'OFFICE_LINK_ACCEPTED',

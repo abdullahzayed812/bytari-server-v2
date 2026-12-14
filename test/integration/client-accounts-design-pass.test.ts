@@ -180,7 +180,7 @@ describe('user public ID ("ربط بالتطبيق" by ID / QR)', () => {
     expect(JSON.stringify(pub.body)).not.toContain(code);
   });
 
-  it('finds the account by ID or QR; the link still needs the user to accept', async () => {
+  it('finds the account by ID or QR and links it at once, keeping the same account', async () => {
     const s = await setup();
     const o = s.owner.accessToken;
     const code = await myPublicCode(s.breeder.accessToken);
@@ -201,25 +201,11 @@ describe('user public ID ("ربط بالتطبيق" by ID / QR)', () => {
       .send({ query: 'ZZZZZZZ' });
     expect(miss.body.data.account).toBeNull();
 
-    // Request → PENDING: nothing is shared, and the clinic sees no ID badge yet.
+    // Link → LINKED at once: the clinic sees the ID badge and the user the account.
     await request(app)
       .post(`${clinicClients(s.clinic.id)}/breeder-links`)
       .set(bearer(o))
       .send({ userId: s.breeder.id, clientId: bId })
-      .expect(200);
-    const pending = await request(app)
-      .get(`${clinicClients(s.clinic.id)}/${bId}`)
-      .set(bearer(o));
-    expect(pending.body.data.linkStatus).toBe('PENDING');
-    expect(pending.body.data.linkedUser.publicCode).toBeNull();
-    expect(
-      (await request(app).get(`${mineAcc}/${bId}`).set(bearer(s.breeder.accessToken))).status,
-    ).toBe(404);
-
-    await request(app)
-      .post(`${mineRel}/${bId}/respond`)
-      .set(bearer(s.breeder.accessToken))
-      .send({ accept: true })
       .expect(200);
     const linked = await request(app)
       .get(`${clinicClients(s.clinic.id)}/${bId}`)

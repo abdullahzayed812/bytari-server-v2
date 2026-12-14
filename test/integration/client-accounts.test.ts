@@ -155,13 +155,12 @@ async function account(token: string, orgId: string, clientId: string) {
   };
 }
 
-/** The clinic asks the account to link a person's file; the user accepts. */
+/** The clinic / office links a person's file to the account — immediate, no acceptance. */
 async function link(
   orgToken: string,
   userToken: Token,
   path: string,
   clientId: string,
-  accept = true,
 ): Promise<void> {
   const req = await request(app)
     .post(path)
@@ -169,12 +168,7 @@ async function link(
     .send({ userId: userToken.id, clientId });
   expect(req.status).toBe(200);
   expect(req.body.data.id).toBe(clientId);
-  expect(req.body.data.linkStatus).toBe('PENDING');
-  const res = await request(app)
-    .post(`${mineRel}/${clientId}/respond`)
-    .set(bearer(userToken.accessToken))
-    .send({ accept });
-  expect(res.status).toBe(200);
+  expect(req.body.data.linkStatus).toBe('LINKED');
 }
 
 const ledgerCounts = async (clientId: string) => {
@@ -207,7 +201,7 @@ describe('virtual client → registered user: one account, history intact', () =
     // Oldest charge absorbed the payment first (design `balances25`).
     expect(before.openCharges.map((c) => c.remaining)).toEqual(['25000', '60000']);
 
-    // 5–6. The person registers and the identity is linked with THEIR consent.
+    // 5–6. The person registers and the clinic links the identity (immediate).
     const linkedBefore = await ledgerCounts(bId);
     await link(o, s.breeder, `${clinicClients(s.clinic.id)}/breeder-links`, bId);
 
@@ -334,7 +328,7 @@ describe('virtual client → registered user: one account, history intact', () =
     expect(dup.status).toBe(409);
     expect(await ledgerCounts(bId)).toEqual({ entries: 4, accounts: 1 });
 
-    // 20. Audit provenance: who requested, who accepted, every posting.
+    // 20. Audit provenance: who linked (immediately), every posting.
     const audit = await getTestDb()('audit_logs')
       .whereIn('entity_id', [bId])
       .orWhere(function auditEntries() {
@@ -349,15 +343,15 @@ describe('virtual client → registered user: one account, history intact', () =
       expect.arrayContaining([
         'CLINIC_CLIENT_CREATED',
         'CLINIC_CLIENT_LINK_REQUESTED',
-        'CLINIC_CLIENT_LINK_ACCEPTED',
         'CLIENT_ACCOUNT_CHARGE_RECORDED',
         'CLIENT_ACCOUNT_PAYMENT_RECORDED',
       ]),
     );
-    const accepted = audit.find(
-      (a: { action: string }) => a.action === 'CLINIC_CLIENT_LINK_ACCEPTED',
+    const linkedBy = audit.find(
+      (a: { action: string }) => a.action === 'CLINIC_CLIENT_LINK_REQUESTED',
     );
-    expect(accepted?.actor_user_id).toBe(s.breeder.id);
+    expect(linkedBy?.actor_user_id).toBe(s.owner.id);
+    expect(linkedBy?.metadata).toMatchObject({ immediate: true });
     const posted = audit.filter((a: { action: string }) => a.action.startsWith('CLIENT_ACCOUNT_'));
     expect(posted).toHaveLength(4);
     for (const p of posted) {
@@ -430,7 +424,7 @@ describe('virtual client → registered user: one account, history intact', () =
     expect(refused.body.error.code).toBe('CLIENT_ACCOUNT_CLOSED');
     expect((await pay(o, s.clinic.id, bId, 10000)).status).toBe(201);
 
-    // Re-link (a fresh acceptance): entries before it are one carried balance.
+    // Re-link (immediate): entries before it are one carried balance.
     await link(o, s.breeder, `${clinicClients(s.clinic.id)}/breeder-links`, bId);
     await pay(o, s.clinic.id, bId, 5000, { entryDate: '2026-12-01' });
     const view = (await request(app).get(`${mineAcc}/${bId}`).set(b)).body.data;
@@ -830,7 +824,7 @@ describe('veterinary office customers (V47 / V17)', () => {
 });
 
 describe('fields (V12)', () => {
-  it('no account on a field invitation never accepted; the farm owner reads the accepted field account', async () => {
+  it('a field is linked at once and takes debt; the farm owner reads the field account', async () => {
     const s = await setup();
     const farmOwner = await registerUser(app);
     const farm = await createFarm(app, farmOwner.accessToken, s.admin.accessToken, {
@@ -844,14 +838,7 @@ describe('fields (V12)', () => {
       .set(bearer(s.owner.accessToken))
       .send({ farmCode });
     const fId = req.body.data.id as string;
-    const pending = await charge(s.owner.accessToken, s.clinic.id, fId, 1000);
-    expect(pending.status).toBe(409);
-    expect(pending.body.error.code).toBe('CLIENT_ACCOUNT_CLOSED');
-    await request(app)
-      .post(`${mineRel}/${fId}/respond`)
-      .set(bearer(farmOwner.accessToken))
-      .send({ accept: true })
-      .expect(200);
+    expect(req.body.data.linkStatus).toBe('LINKED');
     expect((await charge(s.owner.accessToken, s.clinic.id, fId, 3000)).status).toBe(201);
     const view = await request(app).get(`${mineAcc}/${fId}`).set(bearer(farmOwner.accessToken));
     expect(view.status).toBe(200);

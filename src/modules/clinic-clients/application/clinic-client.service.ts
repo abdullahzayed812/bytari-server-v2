@@ -102,6 +102,29 @@ export function phoneCandidates(raw: string): string[] {
 }
 
 /**
+ * The patch that makes a relationship LINKED now — linking needs no acceptance.
+ * A RE-link (it was linked before) starts a new shared history, so the client
+ * never sees what was shared during an earlier relationship.
+ */
+function linkNowPatch(c: Pick<ClinicClient, 'firstLinkedAt'>, now: Date): ClinicClientPatch {
+  return c.firstLinkedAt
+    ? {
+        linkStatus: 'LINKED',
+        linkRequestedAt: now,
+        linkRespondedAt: now,
+        leftAt: null,
+        sharedHistoryFrom: now,
+      }
+    : {
+        linkStatus: 'LINKED',
+        linkRequestedAt: now,
+        linkRespondedAt: now,
+        leftAt: null,
+        firstLinkedAt: now,
+      };
+}
+
+/**
  * Clinic Dashboard V36 — the clinic's breeders ("المربون") and fields ("الحقول").
  *
  * Clinic side: the route chain has already resolved the URL clinic, verified
@@ -114,8 +137,11 @@ export function phoneCandidates(raw: string): string[] {
  * the clinic as the client sees it: shared, unlocked sections only — never the
  * internal note or another client's data. Anything else 404s.
  *
- * Linking always needs the other side's acceptance (PENDING → LINKED); leaving
- * keeps the row (history) and re-linking needs a fresh acceptance.
+ * Linking takes effect immediately (→ LINKED) — the breeder / farm owner /
+ * office customer does not approve it (V36 "إضافة مباشرة"). Legacy PENDING rows
+ * (from before) can still be accepted / declined / cancelled. Leaving keeps the
+ * row (history); a re-link never re-exposes what was shared before it
+ * (`shared_history_from`).
  */
 export class ClinicClientService {
   private readonly log: Logger;
@@ -177,8 +203,7 @@ export class ClinicClientService {
     const q = query.trim();
     // The user's public ID — typed ("ID: 4K7…", any case) or scanned from their
     // QR (`bytari-user:<ID>`) — else an exact email, else an exact phone. Never
-    // a name: a match only finds the account, and the link still needs the
-    // user's own acceptance.
+    // a name: linking is immediate, so it must hit exactly one account.
     const code = parseUserPublicCode(q);
     const candidate: AccountCandidate | null = code
       ? await this.clients.findAccount({ publicCode: code })
@@ -300,9 +325,9 @@ export class ClinicClientService {
   }
 
   /**
-   * Ask an app account to link — either an existing manual breeder
-   * (`clientId`) or a new breeder created from the account. The relationship
-   * stays PENDING until the user accepts in "عياداتي".
+   * Link an app account — either to an existing manual breeder (`clientId`)
+   * or as a new breeder created from the account. LINKED right away; the
+   * clinic shows up in the user's "عياداتي" immediately.
    */
   async requestBreederLink(
     organizationId: string,
@@ -312,7 +337,7 @@ export class ClinicClientService {
     return this.requestPersonLink(organizationId, 'BREEDER', input, actor);
   }
 
-  /** The office side of the same flow ("ربط بالتطبيق"); the user accepts in "مكاتبي البيطرية". */
+  /** The office side of the same flow ("ربط بالتطبيق"); shows up in the user's "مكاتبي البيطرية". */
   async requestCustomerLink(
     organizationId: string,
     input: { userId: string; clientId?: string },
@@ -324,10 +349,10 @@ export class ClinicClientService {
   /**
    * Linking a person's record to an account is an IDENTITY association only:
    * the same row (and so the same financial account, ledger and records)
-   * gains a `linked_user_id`; nothing is copied, merged or re-created. It
-   * takes effect only when that user accepts (PENDING → LINKED), so nobody can
-   * be attached to — or claim — someone else's history. The (organization,
-   * account) unique index makes a second file for the same account impossible.
+   * gains a `linked_user_id`; nothing is copied, merged or re-created, so
+   * the account, ledger and records stay with the same row. It takes effect
+   * immediately (no acceptance step). The (organization, account) unique index
+   * makes a second file for the same account impossible.
    */
   private async requestPersonLink(
     organizationId: string,
@@ -369,7 +394,7 @@ export class ClinicClientService {
           }
           const updated = await this.clients.update(
             target.id,
-            { linkedUserId: input.userId, linkStatus: 'PENDING', linkRequestedAt: new Date() },
+            { linkedUserId: input.userId, ...linkNowPatch(target, new Date()) },
             tx,
           );
           await this.recordAudit(
@@ -379,13 +404,15 @@ export class ClinicClientService {
             actor,
             {
               userId: input.userId,
+              immediate: true,
             },
           );
           return { client: updated, notify: true };
         }
 
         // A new breeder created from the account: only the name is copied — the
-        // account's phone is shown live once the user accepts.
+        // account's phone is shown live while the link stands.
+        const now = new Date();
         const client = await this.clients.insert(
           {
             organizationId,
@@ -398,8 +425,10 @@ export class ClinicClientService {
             clinicNote: null,
             linkedUserId: input.userId,
             farmOrganizationId: null,
-            linkStatus: 'PENDING',
-            linkRequestedAt: new Date(),
+            linkStatus: 'LINKED',
+            linkRequestedAt: now,
+            linkRespondedAt: now,
+            firstLinkedAt: now,
             createdByUserId: actor.actorUserId,
           },
           tx,
@@ -412,6 +441,7 @@ export class ClinicClientService {
           {
             userId: input.userId,
             created: true,
+            immediate: true,
           },
         );
         return { client, notify: true };
@@ -423,7 +453,7 @@ export class ClinicClientService {
     return this.get(organizationId, result.client.id);
   }
 
-  /** Add a field = ask the owner of an existing, active farm (by its public ID) to link. */
+  /** Add a field = link an existing, active farm (by its public ID); LINKED right away. */
   async requestFieldLink(
     organizationId: string,
     input: { farmCode: string; clinicNote?: string | null },
@@ -441,6 +471,7 @@ export class ClinicClientService {
       .transaction(async (tx) => {
         const existing = await this.clients.findByOrgAndFarm(organizationId, farm.id, tx);
         if (existing) return this.reRequest(existing, actor, tx);
+        const now = new Date();
         const client = await this.clients.insert(
           {
             organizationId,
@@ -452,8 +483,10 @@ export class ClinicClientService {
             clinicNote: input.clinicNote?.trim() || null,
             linkedUserId: null,
             farmOrganizationId: farm.id,
-            linkStatus: 'PENDING',
-            linkRequestedAt: new Date(),
+            linkStatus: 'LINKED',
+            linkRequestedAt: now,
+            linkRespondedAt: now,
+            firstLinkedAt: now,
             createdByUserId: actor.actorUserId,
           },
           tx,
@@ -466,6 +499,7 @@ export class ClinicClientService {
           {
             farmOrganizationId: farm.id,
             created: true,
+            immediate: true,
           },
         );
         return { client, notify: true };
@@ -478,7 +512,7 @@ export class ClinicClientService {
     return this.get(organizationId, result.client.id);
   }
 
-  /** The clinic withdraws a request that is still awaiting an answer. */
+  /** The clinic withdraws a LEGACY request still awaiting an answer (new links are immediate). */
   async cancelLinkRequest(
     organizationId: string,
     clientId: string,
@@ -801,10 +835,15 @@ export class ClinicClientService {
     accept: boolean,
     actor: ClinicClientActor,
   ): Promise<ClientRelationDTO | null> {
-    const updated = await this.db.transaction(async (tx) => {
+    const { next: updated, changed } = await this.db.transaction(async (tx) => {
       const c = await this.clients.findByIdForUpdate(relationId, tx);
       if (!c || !(await this.isClientSide(userId, c))) {
         throw new NotFoundError('Clinic relationship not found');
+      }
+      // Links are immediate now: "accept" on an already linked, current
+      // relationship (an older app version) is a no-op success.
+      if (accept && c.linkStatus === 'LINKED' && !c.archivedAt) {
+        return { next: c, changed: false };
       }
       if (c.linkStatus !== 'PENDING') {
         throw new ConflictError('There is no pending request to answer', {
@@ -851,19 +890,21 @@ export class ClinicClientService {
         next,
         actor,
       );
-      return next;
+      return { next, changed: true };
     });
-    await this.publishToClinic(
-      accept ? ClinicClientEvent.LINK_ACCEPTED : ClinicClientEvent.LINK_DECLINED,
-      updated,
-      userId,
-    );
+    if (changed) {
+      await this.publishToClinic(
+        accept ? ClinicClientEvent.LINK_ACCEPTED : ClinicClientEvent.LINK_DECLINED,
+        updated,
+        userId,
+      );
+    }
     if (!accept) return null;
     const [dto] = await this.toRelationDTOs([updated]);
     return dto ?? null;
   }
 
-  /** "مغادرة العيادة" — history, receipts and debts stay; re-linking needs a new acceptance. */
+  /** "مغادرة العيادة" — history, receipts and debts stay; a later re-link starts a new shared history. */
   async leave(
     userId: string,
     relationId: string,
@@ -886,7 +927,7 @@ export class ClinicClientService {
           linkStatus: 'LEFT',
           leftAt: now,
           // The client's decision wins over an earlier clinic archive: the clinic
-          // cannot "restore" it, only send a new request the client must accept.
+          // cannot "restore" it, only link it again (a fresh shared history).
           archivedAt: c.archivedAt ?? now,
           archiveReason: 'CLIENT_LEFT',
         },
@@ -1002,14 +1043,16 @@ export class ClinicClientService {
     return m?.status !== 'ACTIVE';
   }
 
-  /** Re-send a request for an existing relationship (left / refused field / unlinked). */
+  /**
+   * Link an existing relationship again (left / refused field / unlinked, or a
+   * legacy PENDING one): LINKED right away, back in the active list.
+   */
   private async reRequest(
     existing: ClinicClient,
     actor: ClinicClientActor,
     tx: Knex.Transaction,
   ): Promise<{ client: ClinicClient; notify: boolean }> {
     const locked = (await this.clients.findByIdForUpdate(existing.id, tx)) ?? existing;
-    if (locked.linkStatus === 'PENDING') return { client: locked, notify: false };
     if (locked.linkStatus === 'LINKED') {
       throw new ConflictError('Already linked to this clinic', {
         code: ErrorCode.CLINIC_CLIENT_ALREADY_EXISTS,
@@ -1022,13 +1065,12 @@ export class ClinicClientService {
         details: [{ path: 'id', message: locked.id, rule: 'existingClientId' }],
       });
     }
-    // Back in the clinic's active list while the request awaits an answer;
-    // a refusal re-archives it (see `respond`).
+    // Back in the clinic's active list, linked again. A re-link (linked
+    // before) never re-exposes earlier history to the client.
     const updated = await this.clients.update(
       locked.id,
       {
-        linkStatus: 'PENDING',
-        linkRequestedAt: new Date(),
+        ...linkNowPatch(locked, new Date()),
         archivedAt: null,
         archivedByUserId: null,
         archiveReason: null,
@@ -1042,6 +1084,7 @@ export class ClinicClientService {
       actor,
       {
         reRequest: true,
+        immediate: true,
       },
     );
     return { client: updated, notify: true };

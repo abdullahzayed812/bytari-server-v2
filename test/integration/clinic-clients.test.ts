@@ -136,8 +136,8 @@ describe('clinic breeders — manual records + permissions', () => {
   });
 });
 
-describe('clinic breeders — account link needs acceptance', () => {
-  it('looks up by email, requests, and only the account holder can accept', async () => {
+describe('clinic breeders — account link is immediate', () => {
+  it('looks up by email and links at once; the breeder sees the clinic immediately', async () => {
     const { owner, staff, breeder, stranger, clinic } = await setup();
 
     // A clinic member is never a breeder of the same clinic.
@@ -170,27 +170,38 @@ describe('clinic breeders — account link needs acceptance', () => {
       .set(bearer(owner.accessToken))
       .send({ userId: breeder.id });
     expect(req1.status).toBe(200);
-    expect(req1.body.data.linkStatus).toBe('PENDING');
-    // The account phone is not copied into the clinic's record.
-    expect(req1.body.data.phone).toBeNull();
+    // Linking is immediate — no acceptance step.
+    expect(req1.body.data.linkStatus).toBe('LINKED');
+    expect(req1.body.data.linkedUser).toMatchObject({ id: breeder.id });
     const relationId = req1.body.data.id as string;
+    // The account phone is shown live while linked, never copied into the clinic's record.
+    expect(req1.body.data.phone).toBe('+9647700000000');
+    const stored = await getTestDb()('clinic_clients').where({ id: relationId }).first();
+    expect(stored.phone).toBeNull();
 
-    // Idempotent re-request.
+    // Linking the same account again is a 409 that names the existing file.
     const again = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)
       .set(bearer(owner.accessToken))
       .send({ userId: breeder.id });
-    expect(again.body.data.id).toBe(relationId);
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('CLINIC_CLIENT_ALREADY_EXISTS');
 
-    const pending = await request(app)
+    // The clinic card shows up in the breeder's "عياداتي" right away.
+    const view = await request(app)
       .get(mine)
       .query({ kind: 'BREEDER' })
       .set(bearer(breeder.accessToken));
-    expect(pending.body.data).toHaveLength(1);
-    expect(pending.body.data[0]).toMatchObject({ linkStatus: 'PENDING', sections: [] });
-    expect(JSON.stringify(pending.body.data)).not.toContain('clinicNote');
+    expect(view.body.data).toHaveLength(1);
+    expect(view.body.data[0]).toMatchObject({
+      relationId,
+      linkStatus: 'LINKED',
+      clinic: { name: 'Rahma Clinic' },
+    });
+    expect(view.body.data[0].sections.length).toBeGreaterThan(0);
+    expect(JSON.stringify(view.body.data)).not.toContain('clinicNote');
 
-    // The breeder is told about the request (post-commit notification).
+    // The breeder is told they were added (post-commit notification).
     await expect
       .poll(async () => {
         const n = await listNotifications(app, breeder.accessToken);
@@ -200,19 +211,25 @@ describe('clinic breeders — account link needs acceptance', () => {
       })
       .toBe(true);
 
+    // Nobody else can read the relationship.
     const hijack = await request(app)
-      .post(`${mine}/${relationId}/respond`)
-      .set(bearer(stranger.accessToken))
-      .send({ accept: true });
+      .get(`${mine}/${relationId}`)
+      .set(bearer(stranger.accessToken));
     expect(hijack.status).toBe(404);
 
-    const accepted = await request(app)
+    // An older app pressing "accept" on it is a harmless no-op.
+    const legacyAccept = await request(app)
       .post(`${mine}/${relationId}/respond`)
       .set(bearer(breeder.accessToken))
       .send({ accept: true });
-    expect(accepted.status).toBe(200);
-    expect(accepted.body.data.linkStatus).toBe('LINKED');
-    expect(accepted.body.data.clinic.name).toBe('Rahma Clinic');
+    expect(legacyAccept.status).toBe(200);
+    expect(legacyAccept.body.data.linkStatus).toBe('LINKED');
+    // Declining a link that is already in place is refused — leaving is the way out.
+    const lateDecline = await request(app)
+      .post(`${mine}/${relationId}/respond`)
+      .set(bearer(breeder.accessToken))
+      .send({ accept: false });
+    expect(lateDecline.status).toBe(409);
   });
 
   it('never shares the free-breeder medical sections, even when the clinic tries', async () => {
@@ -303,17 +320,13 @@ describe('clinic breeders — account link needs acceptance', () => {
     );
   });
 
-  it('a breeder who leaves keeps history; restore needs a new accepted request', async () => {
+  it('a breeder who leaves keeps history; restore is refused; re-linking is immediate', async () => {
     const { owner, breeder, clinic } = await setup();
     const link = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)
       .set(bearer(owner.accessToken))
       .send({ userId: breeder.id });
     const id = link.body.data.id as string;
-    await request(app)
-      .post(`${mine}/${id}/respond`)
-      .set(bearer(breeder.accessToken))
-      .send({ accept: true });
 
     const left = await request(app).post(`${mine}/${id}/leave`).set(bearer(breeder.accessToken));
     expect(left.status).toBe(200);
@@ -333,35 +346,75 @@ describe('clinic breeders — account link needs acceptance', () => {
     expect(restore.status).toBe(409);
     expect(restore.body.error.code).toBe('CLINIC_CLIENT_LEFT');
 
-    const reRequest = await request(app)
+    // Same row (same account / ledger), linked again at once, back in the active list.
+    const reLink = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)
       .set(bearer(owner.accessToken))
       .send({ userId: breeder.id });
-    expect(reRequest.body.data).toMatchObject({ id, linkStatus: 'PENDING', archivedAt: null });
-
-    // Declining a re-request after leaving returns to LEFT (archived), not to a fresh contact.
-    const declined = await request(app)
-      .post(`${mine}/${id}/respond`)
-      .set(bearer(breeder.accessToken))
-      .send({ accept: false });
-    expect(declined.status).toBe(200);
-    const after = await request(app)
-      .get(`${clients(clinic.id)}/${id}`)
-      .set(bearer(owner.accessToken));
-    expect(after.body.data).toMatchObject({ linkStatus: 'LEFT', archiveReason: 'CLIENT_LEFT' });
+    expect(reLink.body.data).toMatchObject({ id, linkStatus: 'LINKED', archivedAt: null });
+    const row = await getTestDb()('clinic_clients').where({ id }).first();
+    // A re-link starts a new shared history.
+    expect(row.shared_history_from).not.toBeNull();
+    expect(row.left_at).toBeNull();
+    const view = await request(app).get(`${mine}/${id}`).set(bearer(breeder.accessToken));
+    expect(view.status).toBe(200);
+    expect(view.body.data.previous).toBe(false);
   });
 
-  it('a declined first request leaves an unlinked contact without the account', async () => {
+  it('the clinic list finds a linked breeder by the account public ID, a field by its ID — never after leaving', async () => {
+    const { owner, breeder, farmOwner, clinic, farmCode } = await setup();
+    const link = await request(app)
+      .post(`${clients(clinic.id)}/breeder-links`)
+      .set(bearer(owner.accessToken))
+      .send({ userId: breeder.id });
+    const id = link.body.data.id as string;
+    const me = await request(app).get(`${API}/auth/me`).set(bearer(breeder.accessToken));
+    const code = me.body.data.user.publicCode as string;
+    const search = (kind: string, term: string) =>
+      request(app)
+        .get(clients(clinic.id))
+        .query({ kind, search: term })
+        .set(bearer(owner.accessToken));
+
+    const byCode = await search('BREEDER', code.toLowerCase());
+    expect(byCode.body.data.map((c: { id: string }) => c.id)).toEqual([id]);
+    // A user code never matches a field, and a field code never matches a breeder.
+    expect((await search('FIELD', code)).body.data).toHaveLength(0);
+    const field = await request(app)
+      .post(`${clients(clinic.id)}/fields`)
+      .set(bearer(owner.accessToken))
+      .send({ farmCode });
+    expect((await search('FIELD', farmCode)).body.data.map((c: { id: string }) => c.id)).toEqual([
+      field.body.data.id,
+    ]);
+    expect((await search('BREEDER', farmCode)).body.data).toHaveLength(0);
+    void farmOwner;
+
+    // After the breeder leaves, the account ID no longer finds the file.
+    await request(app).post(`${mine}/${id}/leave`).set(bearer(breeder.accessToken)).expect(200);
+    const archivedByCode = await request(app)
+      .get(clients(clinic.id))
+      .query({ kind: 'BREEDER', archived: 'true', search: code })
+      .set(bearer(owner.accessToken));
+    expect(archivedByCode.body.data).toHaveLength(0);
+  });
+
+  it('a legacy PENDING request can still be declined (→ unlinked contact) or accepted', async () => {
     const { owner, breeder, clinic } = await setup();
     const link = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)
       .set(bearer(owner.accessToken))
       .send({ userId: breeder.id });
     const id = link.body.data.id as string;
-    await request(app)
+    // Simulate a request created before linking became immediate.
+    await getTestDb()('clinic_clients')
+      .where({ id })
+      .update({ link_status: 'PENDING', link_responded_at: null, first_linked_at: null });
+    const declined = await request(app)
       .post(`${mine}/${id}/respond`)
       .set(bearer(breeder.accessToken))
       .send({ accept: false });
+    expect(declined.status).toBe(200);
     const after = await request(app)
       .get(`${clients(clinic.id)}/${id}`)
       .set(bearer(owner.accessToken));
@@ -371,11 +424,18 @@ describe('clinic breeders — account link needs acceptance', () => {
       .query({ kind: 'BREEDER' })
       .set(bearer(breeder.accessToken));
     expect(view.body.data).toHaveLength(0);
+
+    // Linking the same file again is immediate.
+    const again = await request(app)
+      .post(`${clients(clinic.id)}/breeder-links`)
+      .set(bearer(owner.accessToken))
+      .send({ userId: breeder.id, clientId: id });
+    expect(again.body.data).toMatchObject({ id, linkStatus: 'LINKED' });
   });
 });
 
-describe('clinic fields — existing farms, owner consent', () => {
-  it('adds a field by its public ID; only the farm owner answers; medical sections are shareable', async () => {
+describe('clinic fields — existing farms, linked at once', () => {
+  it('adds a field by its public ID, linked at once; the farm owner sees it; medical sections are shareable', async () => {
     const { owner, farmOwner, stranger, clinic, farm, farmCode } = await setup();
     const lookup = await request(app)
       .post(`${clients(clinic.id)}/farm-lookup`)
@@ -389,12 +449,10 @@ describe('clinic fields — existing farms, owner consent', () => {
       .send({ farmCode });
     expect(added.body.data).toMatchObject({
       kind: 'FIELD',
-      linkStatus: 'PENDING',
+      linkStatus: 'LINKED',
       farm: { id: farm.id, publicCode: farmCode },
-      // No farm contact details and no chat target before the owner consents.
-      phone: null,
-      address: null,
-      contactUserId: null,
+      // Linked: "تواصل → محادثة" targets the farm owner.
+      contactUserId: farmOwner.id,
     });
     const id = added.body.data.id as string;
 
@@ -404,22 +462,13 @@ describe('clinic fields — existing farms, owner consent', () => {
       .set(bearer(stranger.accessToken));
     expect(notMine.status).toBe(404);
 
-    const accept = await request(app)
-      .post(`${mine}/${id}/respond`)
-      .set(bearer(farmOwner.accessToken))
-      .send({ accept: true });
-    expect(accept.body.data.linkStatus).toBe('LINKED');
-    const keys = accept.body.data.sections.map((s: { key: string }) => s.key);
+    const ownerView = await request(app).get(`${mine}/${id}`).set(bearer(farmOwner.accessToken));
+    expect(ownerView.body.data.linkStatus).toBe('LINKED');
+    const keys = ownerView.body.data.sections.map((s: { key: string }) => s.key);
     expect(keys).toContain('vacc');
     expect(keys).toContain('animals');
     expect(keys).not.toContain('notes');
     expect(keys).not.toContain('finbill');
-
-    // Linked: "تواصل → محادثة" targets the farm owner.
-    const linked = await request(app)
-      .get(`${clients(clinic.id)}/${id}`)
-      .set(bearer(owner.accessToken));
-    expect(linked.body.data.contactUserId).toBe(farmOwner.id);
 
     const dup = await request(app)
       .post(`${clients(clinic.id)}/fields`)
@@ -429,13 +478,18 @@ describe('clinic fields — existing farms, owner consent', () => {
     expect(dup.body.error.code).toBe('CLINIC_CLIENT_ALREADY_EXISTS');
   });
 
-  it('a declined field is archived; a cancelled never-linked request disappears', async () => {
+  it('a legacy pending field: declining archives it; re-adding links it; a cancelled never-linked one disappears', async () => {
     const { owner, farmOwner, clinic, farmCode } = await setup();
     const added = await request(app)
       .post(`${clients(clinic.id)}/fields`)
       .set(bearer(owner.accessToken))
       .send({ farmCode });
     const id = added.body.data.id as string;
+    const legacyPending = () =>
+      getTestDb()('clinic_clients')
+        .where({ id })
+        .update({ link_status: 'PENDING', link_responded_at: null, first_linked_at: null });
+    await legacyPending();
     await request(app)
       .post(`${mine}/${id}/respond`)
       .set(bearer(farmOwner.accessToken))
@@ -448,18 +502,21 @@ describe('clinic fields — existing farms, owner consent', () => {
       linkStatus: 'DECLINED',
       archiveReason: 'LINK_DECLINED',
     });
-    // Not visible to the farm owner after declining.
     const view = await request(app)
       .get(mine)
       .query({ kind: 'FIELD' })
       .set(bearer(farmOwner.accessToken));
     expect(view.body.data).toHaveLength(0);
 
-    // Re-request → pending again; the clinic withdraws it → gone (never linked).
-    await request(app)
+    // Re-adding a declined field links it right away and un-archives it.
+    const again = await request(app)
       .post(`${clients(clinic.id)}/fields`)
       .set(bearer(owner.accessToken))
       .send({ farmCode });
+    expect(again.body.data).toMatchObject({ id, linkStatus: 'LINKED', archivedAt: null });
+
+    // A legacy request withdrawn by the clinic → gone (never linked).
+    await legacyPending();
     const cancel = await request(app)
       .post(`${clients(clinic.id)}/${id}/cancel-link`)
       .set(bearer(owner.accessToken));

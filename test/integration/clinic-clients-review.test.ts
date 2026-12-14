@@ -300,7 +300,7 @@ describe('permission matrix (server-side)', () => {
 });
 
 describe('lifecycle, revocation and privacy', () => {
-  it('leaving revokes the clinic’s live access; history stays; restore is refused; a new request needs acceptance', async () => {
+  it('leaving revokes the clinic’s live access; history stays; restore is refused; re-linking is immediate', async () => {
     const { owner, breeder, farmOwner, clinic, farmCode } = await setup();
     const t = bearer(owner.accessToken);
     const bId = await linkBreeder(owner.accessToken, breeder.accessToken, clinic.id, breeder.id);
@@ -333,26 +333,26 @@ describe('lifecycle, revocation and privacy', () => {
     // The breeder sees it as previous, with no sections.
     const view = await request(app).get(`${mine}/${bId}`).set(bearer(breeder.accessToken));
     expect(view.body.data).toMatchObject({ previous: true, sections: [] });
-    // Re-request works (not blocked by the old clinic archive) and needs acceptance.
+    // Re-linking works (not blocked by the old clinic archive) and is immediate.
     const again = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)
       .set(t)
       .send({ userId: breeder.id });
     expect(again.status).toBe(200);
-    expect(again.body.data).toMatchObject({ id: bId, linkStatus: 'PENDING', phone: null });
+    expect(again.body.data).toMatchObject({
+      id: bId,
+      linkStatus: 'LINKED',
+      archivedAt: null,
+      contactUserId: breeder.id,
+    });
 
-    // Field: no contact / photo before consent, while linked yes, after leaving no.
+    // Field: contact while linked (immediately), none after leaving.
     const added = await request(app)
       .post(`${clients(clinic.id)}/fields`)
       .set(t)
       .send({ farmCode });
     const fId = added.body.data.id as string;
-    expect(added.body.data).toMatchObject({ phone: null, address: null, photoUrl: null });
-    await request(app)
-      .post(`${mine}/${fId}/respond`)
-      .set(bearer(farmOwner.accessToken))
-      .send({ accept: true })
-      .expect(200);
+    expect(added.body.data.linkStatus).toBe('LINKED');
     const fLinked = await request(app)
       .get(`${clients(clinic.id)}/${fId}`)
       .set(t);
@@ -385,13 +385,16 @@ describe('lifecycle, revocation and privacy', () => {
     expect(JSON.stringify(res.body.data)).not.toContain('Private road');
   });
 
-  it('a pending invitation is cancelled, not archived; the clinic owner / members cannot be invited', async () => {
+  it('a legacy pending invitation is cancelled, not archived; the clinic owner / members cannot be linked', async () => {
     const { owner, vet, staff, breeder, clinic } = await setup();
     const t = bearer(owner.accessToken);
     const req = await request(app)
       .post(`${clients(clinic.id)}/breeder-links`)
       .set(t)
       .send({ userId: breeder.id });
+    await getTestDb()('clinic_clients')
+      .where({ id: req.body.data.id })
+      .update({ link_status: 'PENDING', link_responded_at: null, first_linked_at: null });
     const archive = await request(app)
       .post(`${clients(clinic.id)}/${req.body.data.id}/archive`)
       .set(t);
@@ -468,7 +471,7 @@ describe('lifecycle, revocation and privacy', () => {
       .toBe(1);
     const ownerBefore = (await listNotifications(app, owner.accessToken)).body.data.length;
 
-    // Rejected: a stranger answering, leaving a non-linked relation, answering twice.
+    // Rejected: a stranger answering or leaving; a decline of an existing link.
     expect(
       (
         await request(app)
@@ -478,22 +481,23 @@ describe('lifecycle, revocation and privacy', () => {
       ).status,
     ).toBe(404);
     expect(
-      (await request(app).post(`${mine}/${id}/leave`).set(bearer(breeder.accessToken))).status,
-    ).toBe(409);
-    await request(app)
-      .post(`${mine}/${id}/respond`)
-      .set(bearer(breeder.accessToken))
-      .send({ accept: true })
-      .expect(200);
+      (await request(app).post(`${mine}/${id}/leave`).set(bearer(outsider.accessToken))).status,
+    ).toBe(404);
     expect(
       (
         await request(app)
           .post(`${mine}/${id}/respond`)
           .set(bearer(breeder.accessToken))
-          .send({ accept: true })
+          .send({ accept: false })
       ).status,
     ).toBe(409);
-    // Idempotent re-request of a LINKED breeder → 409 and no new invitation.
+    // A legacy "accept" on an existing link is a no-op: 200, no event.
+    await request(app)
+      .post(`${mine}/${id}/respond`)
+      .set(bearer(breeder.accessToken))
+      .send({ accept: true })
+      .expect(200);
+    // Re-linking a LINKED breeder → 409 and no new notification.
     expect(
       (
         await request(app)
@@ -503,14 +507,9 @@ describe('lifecycle, revocation and privacy', () => {
       ).status,
     ).toBe(409);
 
-    // Exactly one "accepted" for the clinic owner; the breeder got no second invitation.
-    await expect
-      .poll(async () => (await listNotifications(app, owner.accessToken)).body.data.length)
-      .toBe(ownerBefore + 1);
+    // Nothing reached the clinic owner; the breeder got exactly one "added" notice.
     await new Promise((r) => setTimeout(r, 300));
-    expect((await listNotifications(app, owner.accessToken)).body.data.length).toBe(
-      ownerBefore + 1,
-    );
+    expect((await listNotifications(app, owner.accessToken)).body.data.length).toBe(ownerBefore);
     const types = (await listNotifications(app, breeder.accessToken)).body.data.map(
       (n: { type: string }) => n.type,
     );

@@ -285,17 +285,18 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
   CLINIC_APPOINTMENT_CREATED: { title: 'موعد جديد', body: 'حددت العيادة موعدًا لحيوانك.' },
   CLINIC_APPOINTMENT_REMINDER: { title: 'تذكير بموعد', body: 'لديك موعد قادم في العيادة.' },
   // Clinic Dashboard V36 — breeders / fields
+  // Linking is immediate (no acceptance); the type keeps its historical name.
   CLINIC_LINK_REQUESTED: {
-    title: 'طلب ربط من عيادة',
-    body: 'طلبت عيادة إضافتك إلى سجلاتها. يمكنك القبول أو الرفض.',
+    title: 'تمت إضافتك إلى عيادة',
+    body: 'أضافتك عيادة إلى سجلاتها. يمكنك متابعتها من "عياداتي".',
   },
   CLINIC_LINK_ACCEPTED: { title: 'تم قبول الربط', body: 'تم قبول طلب الربط مع العيادة.' },
   CLINIC_LINK_DECLINED: { title: 'تم رفض الربط', body: 'تم رفض طلب الربط مع العيادة.' },
   CLINIC_CLIENT_LEFT: { title: 'مغادرة العيادة', body: 'غادر أحد المربين أو الحقول العيادة.' },
   CLINIC_RECORD_SHARED: { title: 'سجل جديد من العيادة', body: 'شاركت العيادة سجلًا جديدًا معك.' },
   OFFICE_LINK_REQUESTED: {
-    title: 'طلب ربط من مكتب بيطري',
-    body: 'طلب مكتب بيطري ربط ملفك لديه بحسابك. يمكنك القبول أو الرفض.',
+    title: 'تمت إضافتك إلى مكتب بيطري',
+    body: 'ربط مكتب بيطري ملفك لديه بحسابك. يمكنك متابعته من "مكاتبي البيطرية".',
   },
   OFFICE_LINK_ACCEPTED: { title: 'تم قبول الربط', body: 'قبل الزبون ربط ملفه بحسابه.' },
   OFFICE_LINK_DECLINED: { title: 'تم رفض الربط', body: 'رفض الزبون طلب الربط.' },

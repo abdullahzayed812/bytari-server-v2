@@ -31,6 +31,9 @@ export interface ClinicClientInsert {
   farmOrganizationId: string | null;
   linkStatus: ClinicClientLinkStatus;
   linkRequestedAt: Date | null;
+  /** Set when the row is created already LINKED (linking needs no acceptance). */
+  linkRespondedAt?: Date | null;
+  firstLinkedAt?: Date | null;
   createdByUserId: string;
 }
 
@@ -107,6 +110,8 @@ export class ClinicClientRepository {
         farm_organization_id: input.farmOrganizationId,
         link_status: input.linkStatus,
         link_requested_at: input.linkRequestedAt,
+        link_responded_at: input.linkRespondedAt ?? null,
+        first_linked_at: input.firstLinkedAt ?? null,
         created_by_user_id: input.createdByUserId,
       })
       .returning('*');
@@ -173,6 +178,11 @@ export class ClinicClientRepository {
     const base = this.db(`${TABLE} as cc`)
       .leftJoin('organizations as fo', 'fo.id', 'cc.farm_organization_id')
       .leftJoin('farm_details as fd', 'fd.organization_id', 'cc.farm_organization_id')
+      // The linked account's public ID ("ID: …" / its QR) finds the file — only
+      // while LINKED, the same rule that exposes `linkedUser.publicCode`.
+      .leftJoin('users as lu', function linkedUser() {
+        void this.on('lu.id', '=', 'cc.linked_user_id').andOnVal('cc.link_status', '=', 'LINKED');
+      })
       .where('cc.organization_id', organizationId)
       .andWhere('cc.kind', filter.kind);
     if (filter.archived) void base.whereNotNull('cc.archived_at');
@@ -187,6 +197,7 @@ export class ClinicClientRepository {
         'fo.name',
         'fd.public_code',
         'fd.contact_phone',
+        'lu.public_code',
       ],
       ids: ['cc.id', 'cc.linked_user_id', 'cc.farm_organization_id'],
     });
