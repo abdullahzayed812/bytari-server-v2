@@ -347,6 +347,14 @@ export const ErrorCode = {
   DOSE_BATCH_EXPIRED: 'DOSE_BATCH_EXPIRED',
   /** The calculation inputs are missing or impossible (details[0].rule = the reason). */
   DOSE_INPUT_INVALID: 'DOSE_INPUT_INVALID',
+
+  // --- Clinic posts (V36 "إدارة المنشورات") ---
+  /** A post needs a title, text or at least one attachment. */
+  ORGANIZATION_POST_EMPTY: 'ORGANIZATION_POST_EMPTY',
+  /** More than 8 attachments, or the same one twice. */
+  ORGANIZATION_POST_MEDIA_INVALID: 'ORGANIZATION_POST_MEDIA_INVALID',
+  /** Only a published post can be pinned. */
+  ORGANIZATION_POST_NOT_PUBLISHED: 'ORGANIZATION_POST_NOT_PUBLISHED',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

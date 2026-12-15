@@ -192,6 +192,8 @@ export interface CreateCustomerInput {
   phone?: string | null;
   address?: string | null;
   clinicNote?: string | null;
+  /** The office confirmed a second person shares a phone already on file. */
+  allowDuplicatePhone?: boolean;
 }
 
 export type UpdateClinicClientInput = Partial<CreateBreederInput> & {

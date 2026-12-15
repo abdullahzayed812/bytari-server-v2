@@ -149,6 +149,38 @@ export class ClinicClientRepository {
     return row ? toClinicClient(row as ClinicClientRow) : null;
   }
 
+  /**
+   * Another CUSTOMER file of this office with the same phone — its own phone
+   * (compared on subscriber digits) or its linked account's (E.164) — any
+   * archive state. Null below 7 digits.
+   */
+  async findCustomerByPhone(
+    organizationId: string,
+    localDigits: string,
+    e164: string[],
+  ): Promise<{ id: string; archived: boolean } | null> {
+    if (localDigits.length < 7) return null;
+    const row: { id: string; archived_at: Date | null } | undefined = await this.db(
+      'clinic_clients as c',
+    )
+      .leftJoin('users as u', 'u.id', 'c.linked_user_id')
+      .where({ 'c.organization_id': organizationId, 'c.kind': 'CUSTOMER' })
+      .where((w) => {
+        void w.whereRaw(
+          `regexp_replace(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), '^(00964|964|0)', '') = ?`,
+          [localDigits],
+        );
+        if (e164.length > 0) {
+          void w.orWhere((x) => {
+            void x.whereIn('u.phone', e164).where('c.link_status', 'LINKED');
+          });
+        }
+      })
+      .orderByRaw('c.archived_at NULLS FIRST')
+      .first('c.id', 'c.archived_at');
+    return row ? { id: row.id, archived: row.archived_at !== null } : null;
+  }
+
   async findByOrgAndUser(
     organizationId: string,
     userId: string,
@@ -395,6 +427,22 @@ export class ClinicClientRepository {
         ],
       ),
     );
+  }
+
+  /** Whether `code` is some farm's STAFF join code (exact, as stored: upper case). */
+  async isFarmJoinCode(code: string): Promise<boolean> {
+    if (!code) return false;
+    return Boolean(await this.db('farm_details').where('join_code', code).first('organization_id'));
+  }
+
+  /** Which entity kinds own a 7-symbol public ID (they share one alphabet). */
+  async codeKinds(code: string): Promise<{ account: boolean; field: boolean; pet: boolean }> {
+    const [account, field, pet] = await Promise.all([
+      this.db('users').where({ public_code: code, status: 'ACTIVE' }).first('id'),
+      this.db('farm_details').where({ public_code: code }).first('organization_id'),
+      this.db('animals').where({ public_code: code }).first('id'),
+    ]);
+    return { account: Boolean(account), field: Boolean(field), pet: Boolean(pet) };
   }
 
   /** Exact email or phone match over ACTIVE accounts — never a fuzzy directory search. */

@@ -69,6 +69,10 @@ import {
   FinanceService,
 } from './modules/finance/index.js';
 import { OrgToolsRepository, OrgToolsService } from './modules/org-tools/index.js';
+import {
+  OrganizationPostRepository,
+  OrganizationPostService,
+} from './modules/organization-posts/index.js';
 import { ClinicPetRepository } from './modules/veterinary-care/infrastructure/clinic-pet.repository.js';
 import { MedicalRecordRepository } from './modules/veterinary-care/infrastructure/medical-record.repository.js';
 import { VaccinationRepository } from './modules/veterinary-care/infrastructure/vaccination.repository.js';
@@ -364,6 +368,7 @@ export interface Container {
   financeService: FinanceService;
   financeReportService: FinanceReportService;
   orgToolsService: OrgToolsService;
+  organizationPostService: OrganizationPostService;
 
   clinicPetRepository: ClinicPetRepository;
   medicalRecordRepository: MedicalRecordRepository;
@@ -945,6 +950,16 @@ export function createContainer(deps: ContainerDeps): Container {
     objectStorage,
     auditService,
     (userId) => clinicClientService.userDisplayName(userId),
+    logger,
+  );
+  // Clinic posts (V36 "إدارة المنشورات" + the public clinic profile feed).
+  const organizationPostService = new OrganizationPostService(
+    db,
+    new OrganizationPostRepository(db),
+    organizationRepository,
+    objectStorage,
+    auditService,
+    eventBus,
     logger,
   );
   const salesService = new SalesService(
@@ -1952,6 +1967,7 @@ export function createContainer(deps: ContainerDeps): Container {
     financeService,
     financeReportService,
     orgToolsService,
+    organizationPostService,
     clinicPetRepository,
     medicalRecordRepository,
     vaccinationRepository,

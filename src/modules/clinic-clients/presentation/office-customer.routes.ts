@@ -12,9 +12,9 @@ import { createOrganizationSubscriptionGuard } from '../../organizations/present
 import { ClinicClientController } from './clinic-client.controller.js';
 import {
   accountLookupBodySchema,
-  breederLinkBodySchema,
   clientParamsSchema,
   createCustomerBodySchema,
+  customerLinkBodySchema,
   listCustomersQuerySchema,
   organizationIdParamSchema,
   updateCustomerBodySchema,
@@ -99,7 +99,7 @@ export function createOfficeCustomerRouter(c: Container): Router {
   r.post(
     `${base}/links`,
     c.authenticate,
-    validate({ params: organizationIdParamSchema, body: breederLinkBodySchema }),
+    validate({ params: organizationIdParamSchema, body: customerLinkBodySchema }),
     ...manage,
     asyncHandler(ctrl.requestCustomerLink),
   );

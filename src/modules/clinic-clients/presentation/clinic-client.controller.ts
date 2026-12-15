@@ -12,6 +12,7 @@ import type {
 import type {
   AccountLookupBody,
   BreederLinkBody,
+  CustomerLinkBody,
   CreateBreederBody,
   CreateCustomerBody,
   ListCustomersQuery,
@@ -163,7 +164,7 @@ export class ClinicClientController {
 
   requestCustomerLink = async (req: Request, res: Response): Promise<void> => {
     const { organizationId } = validatedParams<OrgParams>(req);
-    const body = validatedBody<BreederLinkBody>(req);
+    const body = validatedBody<CustomerLinkBody>(req);
     sendSuccess(res, await this.service.requestCustomerLink(organizationId, body, this.actor(req)));
   };
 

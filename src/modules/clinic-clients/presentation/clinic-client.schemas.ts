@@ -63,6 +63,16 @@ export const breederLinkBodySchema = z
   .strict();
 export type BreederLinkBody = z.infer<typeof breederLinkBodySchema>;
 
+/** Office "إضافة زبون" from an app account: the same link, plus the customer type. */
+export const customerLinkBodySchema = z
+  .object({
+    userId: z.string().uuid(),
+    clientId: z.string().uuid().optional(),
+    customerType: z.enum(OFFICE_CUSTOMER_TYPES).optional(),
+  })
+  .strict();
+export type CustomerLinkBody = z.infer<typeof customerLinkBodySchema>;
+
 export const fieldLinkBodySchema = z
   .object({ farmCode: z.string().trim().min(4).max(32), clinicNote: clinicNote.optional() })
   .strict();
@@ -151,6 +161,7 @@ export const createCustomerBodySchema = z
     phone: optionalText(32),
     address: optionalText(200),
     clinicNote: clinicNote.optional(),
+    allowDuplicatePhone: z.boolean().optional(),
   })
   .strict();
 export type CreateCustomerBody = z.infer<typeof createCustomerBodySchema>;

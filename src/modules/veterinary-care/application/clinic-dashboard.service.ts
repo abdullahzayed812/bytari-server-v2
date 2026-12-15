@@ -64,6 +64,8 @@ export interface ClinicDashboardPermissions {
   canChargeAccounts: boolean;
   canRecordPayments: boolean;
   canReverseEntries: boolean;
+  /** V36 "إدارة المنشورات" (`organization.post.manage`). */
+  canManagePosts: boolean;
 }
 
 const PERMISSION_KEYS: Record<keyof ClinicDashboardPermissions, string> = {
@@ -101,6 +103,7 @@ const PERMISSION_KEYS: Record<keyof ClinicDashboardPermissions, string> = {
   canChargeAccounts: 'client.account.charge',
   canRecordPayments: 'client.account.payment',
   canReverseEntries: 'client.account.reverse',
+  canManagePosts: 'organization.post.manage',
 };
 
 /**

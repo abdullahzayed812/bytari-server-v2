@@ -178,6 +178,9 @@ export const ORG_PERMISSION_KEYS = [
   // "إعدادات الوصل" (receipt template / colours / logo). No role by default.
   'org.activity.read',
   'receipt.settings.manage',
+  // Clinic Dashboard V36 "إدارة المنشورات" — the clinic's posts (public profile
+  // feed). No role by default: the OWNER or an explicit supervisor grant.
+  'organization.post.manage',
   // --- Veterinary Syndicates / Unions — SYNDICATE organizations ---
   // A syndicate (main or subordinate/branch) has NO self-service creation —
   // an ADMIN creates it directly and becomes its OWNER, then assigns
@@ -337,6 +340,7 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'finance.report.read': 'View sales, cost, expense and profit reports',
   'org.activity.read': 'View the organization’s staff activity log',
   'receipt.settings.manage': 'Change the receipt template, colours and logo',
+  'organization.post.manage': 'Create, edit, publish, pin and delete the organization’s posts',
   'clinic.medical.vaccination.manage':
     'Record group vaccinations and reminders for breeders and fields',
   'clinic.medical.lab.request': 'Request laboratory tests for breeders and fields',

@@ -57,6 +57,9 @@ const OWNED_RESTRICT_TABLES = [
   'cattle_batches',
   'veterinary_office_products',
   'veterinary_store_products',
+  // Clinic posts — media rows first (they also hold the organization id).
+  'organization_post_media',
+  'organization_posts',
   // Clinic Dashboard V36 — a clinic's own breeders / fields (records first).
   // `client_accounts` is always empty here: an organization with ledger
   // entries is never purged (HOLDS_FINANCIAL_LEDGER below).
@@ -108,6 +111,7 @@ const MEDIA_COLUMNS: ReadonlyArray<{ table: string; column: string; array?: bool
   { table: 'clinic_clients', column: 'photo_key' },
   { table: 'clinic_client_records', column: 'attachment_key' },
   { table: 'org_receipt_settings', column: 'logo_key' },
+  { table: 'organization_post_media', column: 'storage_key' },
 ];
 
 /**

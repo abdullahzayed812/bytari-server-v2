@@ -47,6 +47,8 @@ export const StoragePrefix = {
   veterinaryStoreProductImages: 'veterinary-store/products',
   veterinaryOfficeProductImages: 'veterinary-office/products',
   organizationBroadcastImages: 'organizations/broadcasts',
+  /** Clinic posts media — `organization-posts/<organizationId>/…`, served via signed URLs. */
+  organizationPosts: 'organization-posts',
   /** Admin broadcast photos — key kept in `notifications.data.imageKey`, resolved per read. */
   adminBroadcastImages: 'notifications/broadcasts',
   organizationLicenseDocuments: 'organizations/license-documents',

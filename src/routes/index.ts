@@ -50,6 +50,7 @@ import {
 import { createMySalesRouter, createOrgSalesRouter } from '../modules/sales/index.js';
 import { createOrgFinanceRouter } from '../modules/finance/index.js';
 import { createOrgToolsRouter } from '../modules/org-tools/index.js';
+import { createOrganizationPostRouter } from '../modules/organization-posts/index.js';
 import {
   createAdminPoultrySupervisionRouter,
   createFarmRouter,
@@ -205,6 +206,8 @@ export function createApiRouter(c: Container): Router {
   router.use('/organizations', createOrgFinanceRouter(c));
   // Slice C: dose history, receipt template, activity log, office dates / notes.
   router.use('/organizations', createOrgToolsRouter(c));
+  // Clinic posts: V36 "إدارة المنشورات" + the public profile feed.
+  router.use('/organizations', createOrganizationPostRouter(c));
   router.use('/me/client-sales', createMySalesRouter(c));
 
   // Clinic Dashboard: stats summary + the clinic-visible animal profile

@@ -15,6 +15,7 @@ import {
   ClinicClientEvent,
   PERSON_KINDS,
   type ClinicClientKind,
+  type OfficeCustomerType,
   type SectionSettingsScope,
 } from '../domain/clinic-client.constants.js';
 import {
@@ -62,9 +63,36 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_UPLOAD_URL_TTL_SECONDS = 600;
 const READ_URL_TTL_SECONDS = 3600;
 
-/** Normalize a typed / scanned farm ID: uppercase, no spaces or dashes. */
+/** QR payload of a field's "عيادات الحقل" card (mobile `fieldQr.ts`). */
+export const FIELD_QR_PREFIX = 'bytari-field:';
+
+/**
+ * Normalize a typed / scanned field ID: the `bytari-field:` QR payload or the
+ * bare code, with an optional "ID:" label, any case, spaces / dashes ignored.
+ */
 export function normalizeFarmCode(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[\s-]/g, '');
+  let v = raw.trim();
+  if (v.toLowerCase().startsWith(FIELD_QR_PREFIX)) v = v.slice(FIELD_QR_PREFIX.length);
+  return v
+    .replace(/^id\s*:?\s*/i, '')
+    .toUpperCase()
+    .replace(/[\s-]/g, '');
+}
+
+/**
+ * Why a breeder / customer / field lookup matched nothing — so the screen can
+ * say something accurate instead of a generic "not found":
+ *  - NOT_FOUND     — no such ID / email / phone (or an ambiguous phone).
+ *  - NOT_ELIGIBLE  — the account is this organization's owner or member.
+ *  - NOT_ACTIVE    — the farm exists but is not active (pending / suspended).
+ *  - WRONG_KIND    — the ID belongs to something else (`kind`): an animal, an
+ *                    account, a field, or the farm's STAFF join code.
+ */
+export type LookupMissReason = 'NOT_FOUND' | 'NOT_ELIGIBLE' | 'NOT_ACTIVE' | 'WRONG_KIND';
+export type LookupCodeKind = 'pet' | 'account' | 'field' | 'farmJoin';
+export interface LookupMiss {
+  reason: LookupMissReason;
+  kind?: LookupCodeKind;
 }
 
 /** The user public ID alphabet / length (`users.public_code`, DB CHECK). */
@@ -99,6 +127,14 @@ export function phoneCandidates(raw: string): string[] {
   else if (digits.startsWith('0')) out.add(`+964${digits.slice(1)}`);
   else out.add(`+${digits}`);
   return [...out];
+}
+
+/** A phone's subscriber digits ("0770…", "+964770…", "00964770…" → "770…"), for duplicate checks. */
+export function localPhoneDigits(raw: string): string {
+  return raw
+    .replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)))
+    .replace(/\D/g, '')
+    .replace(/^(00964|964|0)/, '');
 }
 
 /**
@@ -199,6 +235,7 @@ export class ClinicClientService {
   ): Promise<{
     account: { id: string; name: string; publicCode: string } | null;
     existing: { id: string; linkStatus: string; archived: boolean } | null;
+    miss?: LookupMiss;
   }> {
     const q = query.trim();
     // The user's public ID — typed ("ID: 4K7…", any case) or scanned from their
@@ -210,8 +247,17 @@ export class ClinicClientService {
       : q.includes('@')
         ? await this.clients.findAccount({ email: q.toLowerCase() })
         : await this.clients.findAccount({ phones: phoneCandidates(q) });
-    if (!candidate || !(await this.isEligibleAccount(organizationId, candidate.id))) {
-      return { account: null, existing: null };
+    if (!candidate) {
+      // A field QR / ID or an animal ID typed into the account box.
+      const other = await this.identifyOtherCode(q, 'account');
+      return {
+        account: null,
+        existing: null,
+        miss: other ? { reason: 'WRONG_KIND', kind: other } : { reason: 'NOT_FOUND' },
+      };
+    }
+    if (!(await this.isEligibleAccount(organizationId, candidate.id))) {
+      return { account: null, existing: null, miss: { reason: 'NOT_ELIGIBLE' } };
     }
     const existing = await this.clients.findByOrgAndUser(organizationId, candidate.id);
     return {
@@ -234,10 +280,23 @@ export class ClinicClientService {
       species: string | null;
     } | null;
     existing: { id: string; linkStatus: string; archived: boolean } | null;
+    miss?: LookupMiss;
   }> {
     // Only what identifies the farm — its contact details reach the clinic after consent.
     const farm = await this.clients.findFarmByPublicCode(normalizeFarmCode(code));
-    if (!farm || farm.status !== 'ACTIVE') return { farm: null, existing: null };
+    if (!farm) {
+      // Most often the farm's STAFF join code (shown on the farm screen), or
+      // an account / animal ID: say which, never resolve it to the field.
+      const other = await this.identifyOtherCode(code, 'field');
+      return {
+        farm: null,
+        existing: null,
+        miss: other ? { reason: 'WRONG_KIND', kind: other } : { reason: 'NOT_FOUND' },
+      };
+    }
+    if (farm.status !== 'ACTIVE') {
+      return { farm: null, existing: null, miss: { reason: 'NOT_ACTIVE' } };
+    }
     const existing = await this.clients.findByOrgAndFarm(organizationId, farm.id);
     return {
       farm: {
@@ -297,13 +356,36 @@ export class ClinicClientService {
     input: CreateCustomerInput,
     actor: ClinicClientActor,
   ): Promise<ClinicClientDTO> {
+    // One file per person: a phone already on another customer of this office
+    // (its own phone, or the linked account's) is refused unless the office
+    // confirms a second person shares it (`allowDuplicatePhone`).
+    const phone = input.phone?.trim() || null;
+    if (phone && !input.allowDuplicatePhone) {
+      const dup = await this.clients.findCustomerByPhone(
+        organizationId,
+        localPhoneDigits(phone),
+        phoneCandidates(phone),
+      );
+      if (dup) {
+        throw new ConflictError('A customer with this phone already exists', {
+          code: ErrorCode.CLINIC_CLIENT_ALREADY_EXISTS,
+          details: [
+            {
+              path: 'phone',
+              message: dup.id,
+              rule: dup.archived ? 'archivedPhone' : 'duplicatePhone',
+            },
+          ],
+        });
+      }
+    }
     const created = await this.db.transaction(async (tx) => {
       const client = await this.clients.insert(
         {
           organizationId,
           kind: 'CUSTOMER',
           displayName: input.displayName.trim(),
-          phone: input.phone?.trim() || null,
+          phone,
           address: input.address?.trim() || null,
           animalTypes: null,
           customerType: input.customerType,
@@ -340,7 +422,7 @@ export class ClinicClientService {
   /** The office side of the same flow ("ربط بالتطبيق"); shows up in the user's "مكاتبي البيطرية". */
   async requestCustomerLink(
     organizationId: string,
-    input: { userId: string; clientId?: string },
+    input: { userId: string; clientId?: string; customerType?: OfficeCustomerType },
     actor: ClinicClientActor,
   ): Promise<ClinicClientDTO> {
     return this.requestPersonLink(organizationId, 'CUSTOMER', input, actor);
@@ -357,7 +439,7 @@ export class ClinicClientService {
   private async requestPersonLink(
     organizationId: string,
     kind: 'BREEDER' | 'CUSTOMER',
-    input: { userId: string; clientId?: string },
+    input: { userId: string; clientId?: string; customerType?: OfficeCustomerType },
     actor: ClinicClientActor,
   ): Promise<ClinicClientDTO> {
     if (!(await this.isEligibleAccount(organizationId, input.userId))) {
@@ -421,7 +503,8 @@ export class ClinicClientService {
             phone: null,
             address: null,
             animalTypes: null,
-            customerType: kind === 'CUSTOMER' ? 'OTHER' : null,
+            // The office picks the type when adding a registered customer ("نوع الزبون").
+            customerType: kind === 'CUSTOMER' ? (input.customerType ?? 'OTHER') : null,
             clinicNote: null,
             linkedUserId: input.userId,
             farmOrganizationId: null,
@@ -1036,6 +1119,31 @@ export class ClinicClientService {
   }
 
   /** A clinic never adds itself: not its owner, not one of its active members. */
+  /**
+   * What else a code that missed may be (only kinds other than `expected`):
+   * the farm STAFF join code, an animal ID, an account ID or a field ID.
+   * Says only the KIND — never resolves or links the other entity.
+   */
+  private async identifyOtherCode(
+    raw: string,
+    expected: 'account' | 'field',
+  ): Promise<LookupCodeKind | null> {
+    const v = raw.trim();
+    if (!v) return null;
+    if (v.toLowerCase().startsWith('bytari-farm:')) return 'farmJoin';
+    if (expected !== 'field' && v.toLowerCase().startsWith(FIELD_QR_PREFIX)) return 'field';
+    if (await this.clients.isFarmJoinCode(v.replace(/^id\s*:?\s*/i, '').toUpperCase())) {
+      return 'farmJoin';
+    }
+    const code = parseUserPublicCode(v) ?? normalizeFarmCode(v);
+    if (!/^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{7}$/.test(code)) return null;
+    const kinds = await this.clients.codeKinds(code);
+    if (expected !== 'account' && kinds.account) return 'account';
+    if (expected !== 'field' && kinds.field) return 'field';
+    if (kinds.pet) return 'pet';
+    return null;
+  }
+
   private async isEligibleAccount(organizationId: string, userId: string): Promise<boolean> {
     const org = await this.organizations.findById(organizationId);
     if (!org || org.ownerUserId === userId) return false;
