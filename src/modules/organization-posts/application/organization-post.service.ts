@@ -27,7 +27,9 @@ import {
 } from '../domain/organization-post.constants.js';
 import type {
   PostAuthorDTO,
+  PostCommentDTO,
   PostDTO,
+  PostEngagement,
   PostMediaDTO,
   PostMediaInput,
   PostMediaRow,
@@ -36,6 +38,7 @@ import type {
 } from '../domain/organization-post.types.js';
 import type {
   OrganizationPostRepository,
+  PostCommentWithAuthor,
   PostFields,
 } from '../infrastructure/organization-post.repository.js';
 
@@ -242,10 +245,16 @@ export class OrganizationPostService {
     return { organizationId, name: org?.name ?? '', logoUrl };
   }
 
-  private async toDTOs(rows: PostRow[]): Promise<PostDTO[]> {
+  /** `viewerUserId` only decides `likedByMe` (management reads pass null). */
+  private async toDTOs(rows: PostRow[], viewerUserId: string | null = null): Promise<PostDTO[]> {
     if (rows.length === 0) return [];
     const author = await this.author(rows[0]!.organization_id);
-    const media = await this.repo.listMedia(rows.map((r) => r.id));
+    const ids = rows.map((r) => r.id);
+    const [media, engagement] = await Promise.all([
+      this.repo.listMedia(ids),
+      this.repo.engagement(ids, viewerUserId),
+    ]);
+    const none: PostEngagement = { likeCount: 0, commentCount: 0, likedByMe: false };
     return Promise.all(
       rows.map(async (r) => ({
         id: r.id,
@@ -262,12 +271,13 @@ export class OrganizationPostService {
         media: await Promise.all(
           media.filter((m) => m.post_id === r.id).map((m) => this.mediaDTO(m)),
         ),
+        ...(engagement.get(r.id) ?? none),
       })),
     );
   }
 
-  private async one(row: PostRow): Promise<PostDTO> {
-    return (await this.toDTOs([row]))[0]!;
+  private async one(row: PostRow, viewerUserId: string | null = null): Promise<PostDTO> {
+    return (await this.toDTOs([row], viewerUserId))[0]!;
   }
 
   // =====================================================================
@@ -473,19 +483,162 @@ export class OrganizationPostService {
     organizationId: string,
     page: number,
     pageSize: number,
+    viewerUserId: string | null = null,
   ): Promise<{ items: PostDTO[]; total: number }> {
     await this.assertPublic(organizationId);
     const { items, total } = await this.repo.listPublished(organizationId, page, pageSize);
-    return { items: await this.toDTOs(items), total };
+    return { items: await this.toDTOs(items, viewerUserId), total };
   }
 
   /** Opening one post counts a view ("المشاهدات"). */
-  async publicGet(organizationId: string, postId: string): Promise<PostDTO> {
+  async publicGet(
+    organizationId: string,
+    postId: string,
+    viewerUserId: string | null = null,
+  ): Promise<PostDTO> {
+    const row = await this.publishedPost(organizationId, postId);
+    await this.repo.incrementViews(organizationId, postId);
+    return this.one({ ...row, view_count: row.view_count + 1 }, viewerUserId);
+  }
+
+  /** A published post of a public clinic — the only thing anyone can like or comment on. */
+  private async publishedPost(organizationId: string, postId: string): Promise<PostRow> {
     await this.assertPublic(organizationId);
     const row = await this.repo.find(organizationId, postId);
     if (!row || row.status !== 'PUBLISHED') throw new NotFoundError('Post not found');
-    await this.repo.incrementViews(organizationId, postId);
-    return this.one({ ...row, view_count: row.view_count + 1 });
+    return row;
+  }
+
+  // =====================================================================
+  // likes and comments
+  // =====================================================================
+
+  /** "إعجاب" on / off (idempotent both ways); returns the fresh counts. */
+  async setLiked(
+    organizationId: string,
+    postId: string,
+    liked: boolean,
+    userId: string,
+  ): Promise<PostEngagement> {
+    await this.publishedPost(organizationId, postId);
+    if (liked) await this.repo.like(postId, userId);
+    else await this.repo.unlike(postId, userId);
+    return (await this.repo.engagement([postId], userId)).get(postId)!;
+  }
+
+  /**
+   * A post's comments, oldest first. `public` = any signed-in user on a
+   * published post of a public clinic; `manage` = the clinic's own post
+   * (already authorized for `organization.post.manage`), any status.
+   */
+  async listComments(
+    organizationId: string,
+    postId: string,
+    p: { page: number; pageSize: number; scope: 'public' | 'manage'; viewerUserId: string },
+  ): Promise<{ items: PostCommentDTO[]; total: number }> {
+    if (p.scope === 'public') await this.publishedPost(organizationId, postId);
+    else if (!(await this.repo.find(organizationId, postId))) {
+      throw new NotFoundError('Post not found');
+    }
+    const { items, total } = await this.repo.listComments(
+      organizationId,
+      postId,
+      p.page,
+      p.pageSize,
+    );
+    return {
+      items: await Promise.all(items.map((c) => this.commentDTO(c, p.viewerUserId))),
+      total,
+    };
+  }
+
+  async addComment(
+    organizationId: string,
+    postId: string,
+    body: string,
+    actor: PostActor,
+  ): Promise<PostCommentDTO> {
+    const text = body.trim();
+    if (!text) throw new BadRequestError('A comment cannot be empty');
+    await this.publishedPost(organizationId, postId);
+    const userId = actor.principal.userId;
+    const row = await this.db.transaction((tx) =>
+      this.repo.insertComment(organizationId, postId, userId, text, tx),
+    );
+    const org = await this.organizations.findById(organizationId);
+    // After the commit; ids only (never the comment text).
+    this.events.publish(OrganizationPostEvent.COMMENTED, {
+      organizationId,
+      postId,
+      commentId: row.id,
+      ownerUserId: org?.ownerUserId ?? null,
+      actorUserId: userId,
+    });
+    const full = await this.repo.findCommentWithAuthor(row.id);
+    return this.commentDTO(
+      full ?? { ...row, first_name: null, last_name: null, avatar_key: null },
+      userId,
+    );
+  }
+
+  /**
+   * Delete a comment. `AUTHOR` (public route): only the caller's own comment;
+   * `CLINIC` (management route, `organization.post.manage`): any comment on
+   * the clinic's post. Both are audited; the audit keeps ids, never the text.
+   */
+  async deleteComment(
+    organizationId: string,
+    postId: string,
+    commentId: string,
+    by: 'AUTHOR' | 'CLINIC',
+    actor: PostActor,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const post = await this.repo.find(organizationId, postId, tx);
+      const comment = post
+        ? await this.repo.lockComment(organizationId, postId, commentId, tx)
+        : null;
+      if (!post || !comment) throw new NotFoundError('Comment not found');
+      // Someone else's comment on the public route looks like a missing one.
+      if (by === 'AUTHOR' && comment.user_id !== actor.principal.userId) {
+        throw new NotFoundError('Comment not found');
+      }
+      await this.repo.deleteComment(comment.id, tx);
+      await this.record(tx, OrganizationPostAuditAction.COMMENT_DELETED, post, actor, {
+        postId,
+        commentId,
+        commentAuthorUserId: comment.user_id,
+        deletedBy: by,
+      });
+    });
+  }
+
+  private async commentDTO(
+    c: PostCommentWithAuthor,
+    viewerUserId: string,
+  ): Promise<PostCommentDTO> {
+    const name = [c.first_name, c.last_name].filter(Boolean).join(' ').trim();
+    let avatarUrl: string | null = null;
+    if (c.avatar_key) {
+      try {
+        avatarUrl =
+          this.storage.getPublicUrl(c.avatar_key) ??
+          (await this.storage.getSignedUrl(c.avatar_key, {
+            operation: 'get',
+            expiresIn: POST_MEDIA_URL_TTL_SECONDS,
+          }));
+      } catch (err) {
+        this.log.warn({ err }, 'could not sign a commenter avatar');
+      }
+    }
+    return {
+      id: c.id,
+      postId: c.post_id,
+      author: { userId: c.user_id, name, avatarUrl },
+      body: c.body,
+      createdAt: c.created_at.toISOString(),
+      mine: c.user_id === viewerUserId,
+    };
   }
 
   // =====================================================================

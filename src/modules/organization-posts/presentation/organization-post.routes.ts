@@ -16,6 +16,9 @@ import {
 } from '../domain/organization-post.constants.js';
 import { OrganizationPostController } from './organization-post.controller.js';
 import {
+  commentParamsSchema,
+  commentsQuerySchema,
+  createCommentBodySchema,
   createPostBodySchema,
   listPostsQuerySchema,
   mediaUploadBodySchema,
@@ -119,6 +122,21 @@ export function createOrganizationPostRouter(c: Container): Router {
     ...manage,
     asyncHandler(ctrl.remove),
   );
+  // "إدارة التعليقات": the clinic reads and deletes comments on its own posts.
+  r.get(
+    `${base}/:postId/comments`,
+    c.authenticate,
+    validate({ params: postParamsSchema, query: commentsQuerySchema }),
+    ...manage,
+    asyncHandler(ctrl.manageComments),
+  );
+  r.delete(
+    `${base}/:postId/comments/:commentId`,
+    c.authenticate,
+    validate({ params: commentParamsSchema }),
+    ...manage,
+    asyncHandler(ctrl.moderateComment),
+  );
 
   r.get(
     pub,
@@ -131,6 +149,38 @@ export function createOrganizationPostRouter(c: Container): Router {
     c.authenticate,
     validate({ params: postParamsSchema }),
     asyncHandler(ctrl.publicGet),
+  );
+  // Any signed-in user, on a published post of a public clinic.
+  r.post(
+    `${pub}/:postId/like`,
+    c.authenticate,
+    validate({ params: postParamsSchema }),
+    asyncHandler(ctrl.like),
+  );
+  r.delete(
+    `${pub}/:postId/like`,
+    c.authenticate,
+    validate({ params: postParamsSchema }),
+    asyncHandler(ctrl.unlike),
+  );
+  r.get(
+    `${pub}/:postId/comments`,
+    c.authenticate,
+    validate({ params: postParamsSchema, query: commentsQuerySchema }),
+    asyncHandler(ctrl.publicComments),
+  );
+  r.post(
+    `${pub}/:postId/comments`,
+    c.authenticate,
+    validate({ params: postParamsSchema, body: createCommentBodySchema }),
+    asyncHandler(ctrl.addComment),
+  );
+  // The author's own comment only (someone else's → 404).
+  r.delete(
+    `${pub}/:postId/comments/:commentId`,
+    c.authenticate,
+    validate({ params: commentParamsSchema }),
+    asyncHandler(ctrl.deleteOwnComment),
   );
   return r;
 }

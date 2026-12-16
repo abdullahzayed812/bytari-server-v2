@@ -5,6 +5,7 @@ import { sendSuccess } from '../../../shared/http/response.js';
 import { validatedBody, validatedParams, validatedQuery } from '../../../shared/http/validate.js';
 import { auditContextFromRequest } from '../../audit/audit-context.js';
 import { requireAuth } from '../../auth/authenticate.middleware.js';
+import type { FarmJoinService } from '../../farms/application/farm-join.service.js';
 import type {
   ClinicClientActor,
   ClinicClientService,
@@ -18,6 +19,7 @@ import type {
   ListCustomersQuery,
   FarmLookupBody,
   FieldLinkBody,
+  FieldManageBody,
   ListClientsQuery,
   MyRelationsQuery,
   PhotoUploadUrlBody,
@@ -33,7 +35,11 @@ type ClientParams = OrgParams & { clientId: string };
 
 /** Thin HTTP adapter — every rule lives in {@link ClinicClientService}. */
 export class ClinicClientController {
-  constructor(private readonly service: ClinicClientService) {}
+  constructor(
+    private readonly service: ClinicClientService,
+    /** Only the "إدارة الحقل" route needs it. */
+    private readonly farmJoin?: FarmJoinService,
+  ) {}
 
   private actor(req: Request): ClinicClientActor {
     return { actorUserId: requireAuth(req).userId, context: auditContextFromRequest(req) };
@@ -116,6 +122,11 @@ export class ClinicClientController {
     sendSuccess(res, await this.service.getDefaultSections(organizationId, kind));
   };
 
+  customerSectionDefaults = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    sendSuccess(res, await this.service.getDefaultSections(organizationId, 'CUSTOMER'));
+  };
+
   saveSections = async (req: Request, res: Response): Promise<void> => {
     const { organizationId } = validatedParams<OrgParams>(req);
     const body = validatedBody<SaveSectionsBody>(req);
@@ -194,5 +205,42 @@ export class ClinicClientController {
     const { relationId } = validatedParams<{ relationId: string }>(req);
     const actor = this.actor(req);
     sendSuccess(res, await this.service.leave(actor.actorUserId, relationId, actor));
+  };
+
+  setFieldManage = async (req: Request, res: Response): Promise<void> => {
+    const { relationId } = validatedParams<{ relationId: string }>(req);
+    const { allowed } = validatedBody<FieldManageBody>(req);
+    const actor = this.actor(req);
+    sendSuccess(
+      res,
+      await this.service.setFieldManageAllowed(actor.actorUserId, relationId, allowed, actor),
+    );
+  };
+
+  /**
+   * "إدارة الحقل" from the clinic's field file: an approved veterinarian of the
+   * clinic joins the farm as VETERINARIAN — only while the farm owner allows
+   * it (re-checked under a row lock inside the join transaction).
+   */
+  manageField = async (req: Request, res: Response): Promise<void> => {
+    if (!this.farmJoin) throw new Error('ClinicClientController built without FarmJoinService');
+    const { organizationId, clientId } = validatedParams<ClientParams>(req);
+    const target = await this.service.fieldManageTarget(organizationId, clientId);
+    const { membership, alreadyMember } = await this.farmJoin.joinAsVeterinarian(
+      target.farmOrganizationId,
+      this.actor(req),
+      {
+        via: 'clinic_field',
+        clinicClientId: clientId,
+        clinicOrganizationId: organizationId,
+        guard: target.guard,
+      },
+    );
+    sendSuccess(res, {
+      farmOrganizationId: target.farmOrganizationId,
+      species: target.species,
+      roleKey: membership.roleKey,
+      alreadyMember,
+    });
   };
 }

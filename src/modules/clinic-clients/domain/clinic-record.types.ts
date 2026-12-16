@@ -208,6 +208,8 @@ export interface ViewerSectionCounter {
   section: ClinicRecordSection;
   unread: number;
   due: number;
+  /** Records the viewer can see in the section (shown under the org-card tile). */
+  total: number;
 }
 
 export interface ClinicRecordWriteInput {

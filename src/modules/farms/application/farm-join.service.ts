@@ -50,25 +50,54 @@ export class FarmJoinService {
     joinCode: string,
     actor: FarmActor,
   ): Promise<{ membership: OrganizationMembershipSummary; alreadyMember: boolean }> {
-    const joiner = await this.users.getById(actor.actorUserId);
     // A VETERINARIAN membership requires an APPROVED veterinarian (spec §15 /
     // docs 01 §1.3.6). Re-checked here even though the route also guards it.
-    OrganizationPolicy.assertCanHoldRole('VETERINARIAN', joiner);
-
+    OrganizationPolicy.assertCanHoldRole(
+      'VETERINARIAN',
+      await this.users.getById(actor.actorUserId),
+    );
     const organizationId = await this.farmDetails.findOrganizationIdByJoinCode(joinCode);
     if (!organizationId) {
       throw new NotFoundError('Invalid farm join code', { code: ErrorCode.INVALID_JOIN_CODE });
     }
 
+    return this.joinAsVeterinarian(organizationId, actor, { via: 'join_code' });
+  }
+
+  /**
+   * Join a farm as VETERINARIAN — the code flow above, or "إدارة الحقل" from a
+   * clinic the farm owner allowed (`via: 'clinic_field'`). `guard` runs inside
+   * the transaction (the caller re-checks its permission under a row lock);
+   * a clinic-made membership remembers its relationship so that withdrawing
+   * the permission ends exactly that membership. An existing ACTIVE
+   * membership is returned unchanged; SUSPENDED / REMOVED stay refused.
+   */
+  async joinAsVeterinarian(
+    organizationId: string,
+    actor: FarmActor,
+    opts:
+      | { via: 'join_code' }
+      | {
+          via: 'clinic_field';
+          clinicClientId: string;
+          clinicOrganizationId: string;
+          guard: (tx: Knex.Transaction) => Promise<void>;
+        },
+  ): Promise<{ membership: OrganizationMembershipSummary; alreadyMember: boolean }> {
+    const joiner = await this.users.getById(actor.actorUserId);
+    OrganizationPolicy.assertCanHoldRole('VETERINARIAN', joiner);
+
     const org = await this.organizations.findById(organizationId);
-    if (!org) throw new InternalError('join code points at a missing organization');
+    if (!org) throw new NotFoundError('Farm not found');
     FarmPolicy.assertFarmOrganization(org);
     FarmPolicy.assertFarmJoinable(org);
 
     const vetRole = await this.orgRbac.findRoleByKey('VETERINARIAN');
     if (!vetRole) throw new InternalError('Seed data missing: organization role "VETERINARIAN"');
+    const viaClinicClientId = opts.via === 'clinic_field' ? opts.clinicClientId : null;
 
     const result = await this.db.transaction(async (tx) => {
+      if (opts.via === 'clinic_field') await opts.guard(tx);
       const existing = await this.memberships.findByUserAndOrg(
         actor.actorUserId,
         organizationId,
@@ -105,6 +134,10 @@ export class FarmJoinService {
         );
         membershipId = m.id;
       }
+      // Code joins clear any earlier clinic origin; clinic joins record theirs.
+      await tx('organization_memberships')
+        .where({ id: membershipId })
+        .update({ via_clinic_client_id: viaClinicClientId });
 
       await this.audit.record(
         {
@@ -116,8 +149,14 @@ export class FarmJoinService {
             organizationId,
             userId: actor.actorUserId,
             roleKey: 'VETERINARIAN',
-            via: 'join_code',
+            via: opts.via,
             reactivated: action === 'reactivate',
+            ...(opts.via === 'clinic_field'
+              ? {
+                  clinicOrganizationId: opts.clinicOrganizationId,
+                  clinicClientId: opts.clinicClientId,
+                }
+              : {}),
           },
           context: actor.context,
         },

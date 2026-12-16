@@ -29,6 +29,8 @@ export interface ClinicClientRow {
   sections: unknown;
   first_linked_at: Date | null;
   shared_history_from: Date | null;
+  field_manage_allowed?: boolean;
+  field_manage_allowed_at?: Date | null;
   created_by_user_id: string | null;
   created_at: Date;
   updated_at: Date;
@@ -63,6 +65,9 @@ export interface ClinicClient {
    * this instant (`null` = everything shared during the first link).
    */
   sharedHistoryFrom: Date | null;
+  /** FIELD only — the farm owner lets this clinic's vets manage the field ("إدارة الحقل"). */
+  fieldManageAllowed: boolean;
+  fieldManageAllowedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -90,6 +95,8 @@ export function toClinicClient(row: ClinicClientRow): ClinicClient {
     sections: row.sections,
     firstLinkedAt: row.first_linked_at ?? null,
     sharedHistoryFrom: row.shared_history_from ?? null,
+    fieldManageAllowed: row.field_manage_allowed === true,
+    fieldManageAllowedAt: row.field_manage_allowed_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -135,6 +142,11 @@ export interface ClinicClientDTO {
     publicCode: string;
     species: string | null;
   } | null;
+  /**
+   * FIELD only: the farm owner currently allows this clinic to manage the
+   * field (LINKED, not archived) — "إدارة الحقل" joins the vet to the farm.
+   */
+  fieldManageAllowed: boolean;
   archivedAt: string | null;
   archiveReason: ClinicClientArchiveReason | null;
   /** Effective layout (override or clinic default), normalized. */
@@ -162,6 +174,8 @@ export interface ClientRelationDTO {
   };
   /** FIELD only — which of the caller's farms this relationship is about. */
   farm: { id: string; name: string; publicCode: string } | null;
+  /** FIELD only — the owner's "allow this clinic to manage the field" switch. */
+  fieldManageAllowed: boolean;
   sections: SectionSetting[];
   requestedAt: string | null;
   leftAt: string | null;

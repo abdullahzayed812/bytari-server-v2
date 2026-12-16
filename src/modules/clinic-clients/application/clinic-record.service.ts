@@ -524,6 +524,7 @@ export class ClinicRecordService {
       section,
       unread: by.get(section)?.unread ?? 0,
       due: by.get(section)?.due ?? 0,
+      total: by.get(section)?.total ?? 0,
     }));
   }
 

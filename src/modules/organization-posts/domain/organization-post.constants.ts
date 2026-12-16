@@ -46,6 +46,9 @@ export const POST_MEDIA_MAX_BYTES: Record<PostMediaKind, number> = {
   FILE: 20 * 1024 * 1024,
 };
 
+/** A comment's text cap (DB CHECK `chk_org_post_comments_body`). */
+export const POST_COMMENT_MAX = 1000;
+
 export const POST_MEDIA_UPLOAD_TTL_SECONDS = 600;
 export const POST_MEDIA_URL_TTL_SECONDS = 3600;
 
@@ -56,10 +59,14 @@ export const OrganizationPostAuditAction = {
   POST_PINNED: 'ORGANIZATION_POST_PINNED',
   POST_UNPINNED: 'ORGANIZATION_POST_UNPINNED',
   POST_DELETED: 'ORGANIZATION_POST_DELETED',
+  /** A comment removed — by the clinic (moderation) or by its own author. */
+  COMMENT_DELETED: 'ORGANIZATION_POST_COMMENT_DELETED',
 } as const;
 
 export const OrganizationPostAuditEntity = { POST: 'ORGANIZATION_POST' } as const;
 
 export const OrganizationPostEvent = {
   PUBLISHED: 'organization.post.published',
+  /** Someone commented on a clinic post — the clinic owner is told (ids only). */
+  COMMENTED: 'organization.post.commented',
 } as const;

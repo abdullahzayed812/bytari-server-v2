@@ -56,6 +56,8 @@ export interface ClinicClientPatch {
   sections?: SectionSetting[] | null;
   firstLinkedAt?: Date | null;
   sharedHistoryFrom?: Date | null;
+  fieldManageAllowed?: boolean;
+  fieldManageAllowedAt?: Date | null;
 }
 
 const PATCH_COLUMNS: Record<keyof ClinicClientPatch, string> = {
@@ -77,6 +79,8 @@ const PATCH_COLUMNS: Record<keyof ClinicClientPatch, string> = {
   archivedByUserId: 'archived_by_user_id',
   archiveReason: 'archive_reason',
   sections: 'sections',
+  fieldManageAllowed: 'field_manage_allowed',
+  fieldManageAllowedAt: 'field_manage_allowed_at',
 };
 
 /** An account the clinic may ask to link — minimal identity only. */

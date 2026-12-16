@@ -380,7 +380,7 @@ export class ClinicRecordRepository {
     scope: ViewerScope,
     today: string,
     until: string,
-  ): Promise<Array<{ section: ClinicRecordSection; unread: number; due: number }>> {
+  ): Promise<Array<{ section: ClinicRecordSection; unread: number; due: number; total: number }>> {
     if (sections.length === 0) return [];
     const finished = FINISHED_STATUSES.map((s) => `'${s}'`).join(',');
     const qb = this.db(TABLE)
@@ -395,6 +395,8 @@ export class ClinicRecordRepository {
       .groupBy(`${TABLE}.section`)
       .select(
         `${TABLE}.section as section`,
+        // Every record the viewer can see in the section (the org card's count).
+        this.db.raw('count(*)::int AS total'),
         this.db.raw(
           `count(*) FILTER (WHERE ${READS}.last_read_at IS NULL OR ${TABLE}.shared_at > ${READS}.last_read_at)::int AS unread`,
         ),
@@ -407,7 +409,12 @@ export class ClinicRecordRepository {
         ),
       );
     this.applyViewer(qb, scope);
-    const rows = (await qb) as Array<{ section: ClinicRecordSection; unread: number; due: number }>;
+    const rows = (await qb) as Array<{
+      section: ClinicRecordSection;
+      unread: number;
+      due: number;
+      total: number;
+    }>;
     return rows;
   }
 

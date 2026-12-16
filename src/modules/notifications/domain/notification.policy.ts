@@ -200,6 +200,30 @@ export class NotificationPolicy {
         );
       }
 
+      // The farm owner allowed / withdrew "إدارة الحقل" → the clinic owner.
+      case 'clinic.client.field_manage.changed':
+        return this.toUser('CLINIC_FIELD_MANAGE_CHANGED', str(p.ownerUserId), {
+          organizationId: str(p.organizationId),
+          relationId: str(p.relationId),
+          kind: 'FIELD',
+          allowed: p.allowed === true ? 'true' : 'false',
+          entityType: 'CLINIC_CLIENT',
+          entityId: str(p.relationId),
+          key: `${event.name}:${str(p.relationId)}:${event.occurredAt.toISOString()}`,
+        });
+
+      // A comment on a clinic post → the clinic owner (never the commenter).
+      // Ids only — the comment text stays out of the push.
+      case 'organization.post.commented':
+        if (!p.ownerUserId || str(p.ownerUserId) === str(p.actorUserId)) return [];
+        return this.toUser('ORGANIZATION_POST_COMMENTED', str(p.ownerUserId), {
+          organizationId: str(p.organizationId),
+          postId: str(p.postId),
+          entityType: 'ORGANIZATION_POST',
+          entityId: str(p.postId),
+          key: `${event.name}:${str(p.commentId)}`,
+        });
+
       // Client accounts: an entry posted to an account the linked client can see.
       // Ids only (opens "الديون") — never the amount or the description.
       case 'client.account.entry.posted':

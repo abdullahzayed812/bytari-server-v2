@@ -780,7 +780,7 @@ describe('client viewer', () => {
     // counters + mark read
     const c1 = await request(app).get(`${mine}/${fId}/records/counters`).set(fo);
     const vc = c1.body.data.find((x: { section: string }) => x.section === 'vacc');
-    expect(vc).toEqual({ section: 'vacc', unread: 1, due: 1 });
+    expect(vc).toEqual({ section: 'vacc', unread: 1, due: 1, total: 1 });
     expect(c1.body.data.some((x: { section: string }) => x.section === 'notes')).toBe(false);
     await request(app)
       .post(`${mine}/${fId}/records/read`)

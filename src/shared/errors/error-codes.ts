@@ -285,6 +285,8 @@ export const ErrorCode = {
   CLINIC_CLIENT_LEFT: 'CLINIC_CLIENT_LEFT',
   /** The clinic cannot add itself / one of its own members, or a non-active farm. */
   CLINIC_CLIENT_TARGET_INVALID: 'CLINIC_CLIENT_TARGET_INVALID',
+  /** "إدارة الحقل": the farm owner has not allowed this clinic to manage the field. */
+  CLINIC_FIELD_MANAGE_NOT_ALLOWED: 'CLINIC_FIELD_MANAGE_NOT_ALLOWED',
 
   // --- Clinic Dashboard V36 Part 2: breeder / field medical records ---
   /** The record changed since the client read it (`expectedVersion` mismatch) — reload and retry. */

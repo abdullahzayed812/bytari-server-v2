@@ -147,6 +147,10 @@ export const NOTIFICATION_TYPES = [
   'CLINIC_CLIENT_LEFT',
   /** → the linked breeder / field owner: the clinic shared a record (no medical content in the push). */
   'CLINIC_RECORD_SHARED',
+  /** → the clinic owner: the farm owner allowed / withdrew "إدارة الحقل" for the clinic. */
+  'CLINIC_FIELD_MANAGE_CHANGED',
+  /** → the clinic owner: someone commented on one of the clinic's posts (ids only). */
+  'ORGANIZATION_POST_COMMENTED',
   // Veterinary Office Dashboard V47 — customers ("الزبائن")
   /** An office linked the account to its customer file — immediate, no acceptance. */
   'OFFICE_LINK_REQUESTED',

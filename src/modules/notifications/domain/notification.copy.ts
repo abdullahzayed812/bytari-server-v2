@@ -294,6 +294,14 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
   CLINIC_LINK_DECLINED: { title: 'تم رفض الربط', body: 'تم رفض طلب الربط مع العيادة.' },
   CLINIC_CLIENT_LEFT: { title: 'مغادرة العيادة', body: 'غادر أحد المربين أو الحقول العيادة.' },
   CLINIC_RECORD_SHARED: { title: 'سجل جديد من العيادة', body: 'شاركت العيادة سجلًا جديدًا معك.' },
+  CLINIC_FIELD_MANAGE_CHANGED: {
+    title: 'صلاحية إدارة الحقل',
+    body: 'غيّر صاحب الحقل صلاحية عيادتك في إدارة الحقل.',
+  },
+  ORGANIZATION_POST_COMMENTED: {
+    title: 'تعليق جديد على منشور',
+    body: 'علّق أحد المستخدمين على منشور العيادة.',
+  },
   OFFICE_LINK_REQUESTED: {
     title: 'تمت إضافتك إلى مكتب بيطري',
     body: 'ربط مكتب بيطري ملفك لديه بحسابك. يمكنك متابعته من "مكاتبي البيطرية".',

@@ -66,6 +66,36 @@ export interface PostDTO {
   createdAt: string;
   updatedAt: string;
   media: PostMediaDTO[];
+  likeCount: number;
+  commentCount: number;
+  /** Whether the signed-in caller liked it (always false on management reads). */
+  likedByMe: boolean;
+}
+
+export interface PostCommentRow {
+  id: string;
+  post_id: string;
+  organization_id: string;
+  user_id: string;
+  body: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface PostCommentDTO {
+  id: string;
+  postId: string;
+  author: { userId: string; name: string; avatarUrl: string | null };
+  body: string;
+  createdAt: string;
+  /** The caller wrote it (the public view offers "delete" on these). */
+  mine: boolean;
+}
+
+export interface PostEngagement {
+  likeCount: number;
+  commentCount: number;
+  likedByMe: boolean;
 }
 
 export interface PostStatsDTO {

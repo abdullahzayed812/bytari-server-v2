@@ -1,11 +1,16 @@
 import type { Knex } from 'knex';
 import type { Logger } from 'pino';
-import { BadRequestError, ConflictError, NotFoundError } from '../../../shared/errors/app-error.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../../shared/errors/app-error.js';
 import { ErrorCode } from '../../../shared/errors/error-codes.js';
 import type { EventBus } from '../../../shared/events/index.js';
 import { buildObjectKey, StoragePrefix, type ObjectStorage } from '../../../infra/storage/index.js';
 import { deleteReplacedObjects } from '../../../shared/storage/replaced-objects.js';
-import type { AuditContext } from '../../audit/audit.types.js';
+import { AuditAction, AuditEntityType, type AuditContext } from '../../audit/audit.types.js';
 import type { AuditService } from '../../audit/audit.service.js';
 import type { MembershipRepository } from '../../organizations/infrastructure/membership.repository.js';
 import type { OrganizationRepository } from '../../organizations/infrastructure/organization.repository.js';
@@ -669,7 +674,7 @@ export class ClinicClientService {
     clientId: string,
     actor: ClinicClientActor,
   ): Promise<ClinicClientDTO> {
-    await this.db.transaction(async (tx) => {
+    const ended = await this.db.transaction(async (tx) => {
       const c = await this.lockInOrg(organizationId, clientId, tx);
       if (c.archivedAt) {
         throw new ConflictError('Already archived', { code: ErrorCode.CLINIC_CLIENT_ARCHIVED });
@@ -683,11 +688,20 @@ export class ClinicClientService {
       }
       const updated = await this.clients.update(
         c.id,
-        { archivedAt: new Date(), archivedByUserId: actor.actorUserId, archiveReason: 'CLINIC' },
+        {
+          archivedAt: new Date(),
+          archivedByUserId: actor.actorUserId,
+          archiveReason: 'CLINIC',
+          ...(c.fieldManageAllowed
+            ? { fieldManageAllowed: false, fieldManageAllowedAt: null }
+            : {}),
+        },
         tx,
       );
       await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_ARCHIVED, updated, actor);
+      return this.endFieldManagement(tx, c, actor, 'clinic_archived');
     });
+    this.publishMembershipsEnded(ended);
     return this.get(organizationId, clientId);
   }
 
@@ -1013,16 +1027,171 @@ export class ClinicClientService {
           // cannot "restore" it, only link it again (a fresh shared history).
           archivedAt: c.archivedAt ?? now,
           archiveReason: 'CLIENT_LEFT',
+          ...(c.fieldManageAllowed
+            ? { fieldManageAllowed: false, fieldManageAllowedAt: null }
+            : {}),
         },
         tx,
       );
       await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_LEFT, next, actor);
-      return next;
+      return { next, ended: await this.endFieldManagement(tx, c, actor, 'client_left') };
     });
-    await this.publishToClinic(ClinicClientEvent.LEFT, updated, userId);
-    const [dto] = await this.toRelationDTOs([updated]);
+    this.publishMembershipsEnded(updated.ended);
+    await this.publishToClinic(ClinicClientEvent.LEFT, updated.next, userId);
+    const [dto] = await this.toRelationDTOs([updated.next]);
     if (!dto) throw new NotFoundError('Clinic relationship not found');
     return dto;
+  }
+
+  // =====================================================================
+  // "إدارة الحقل" — the farm owner lets a linked clinic manage the field
+  // =====================================================================
+
+  /** The switch is effective only on a current, linked FIELD relationship. */
+  private fieldManageOpen(c: ClinicClient): boolean {
+    return c.kind === 'FIELD' && c.linkStatus === 'LINKED' && !c.archivedAt && c.fieldManageAllowed;
+  }
+
+  /**
+   * The farm owner's switch on one of their field's clinics. Withdrawing it
+   * ends (LEFT) every farm membership a vet of that clinic gained through it;
+   * memberships from the join code are never touched.
+   */
+  async setFieldManageAllowed(
+    userId: string,
+    relationId: string,
+    allowed: boolean,
+    actor: ClinicClientActor,
+  ): Promise<ClientRelationDTO> {
+    const { next, changed, ended } = await this.db.transaction(async (tx) => {
+      const c = await this.clients.findByIdForUpdate(relationId, tx);
+      if (!c || c.kind !== 'FIELD' || !(await this.isClientSide(userId, c))) {
+        throw new NotFoundError('Clinic relationship not found');
+      }
+      if (c.linkStatus !== 'LINKED' || c.archivedAt) {
+        throw new ConflictError('Only a current, linked clinic can manage the field', {
+          code: ErrorCode.CLINIC_CLIENT_INVALID_STATE,
+        });
+      }
+      if (c.fieldManageAllowed === allowed) return { next: c, changed: false, ended: [] };
+      const updated = await this.clients.update(
+        c.id,
+        { fieldManageAllowed: allowed, fieldManageAllowedAt: allowed ? new Date() : null },
+        tx,
+      );
+      await this.recordAudit(tx, ClinicClientAuditAction.CLINIC_CLIENT_UPDATED, updated, actor, {
+        fieldManageAllowed: allowed,
+      });
+      const endedRows = allowed ? [] : await this.endFieldManagement(tx, c, actor, 'revoked');
+      return { next: updated, changed: true, ended: endedRows };
+    });
+    if (changed) {
+      this.publishMembershipsEnded(ended);
+      const org = await this.organizations.findById(next.organizationId);
+      this.events.publish(ClinicClientEvent.FIELD_MANAGE_CHANGED, {
+        relationId: next.id,
+        organizationId: next.organizationId,
+        ownerUserId: org?.ownerUserId ?? null,
+        farmOrganizationId: next.farmOrganizationId,
+        allowed,
+        actorUserId: userId,
+      });
+    }
+    const [dto] = await this.toRelationDTOs([next]);
+    if (!dto) throw new NotFoundError('Clinic relationship not found');
+    return dto;
+  }
+
+  /**
+   * "إدارة الحقل" on the clinic side: the farm to join and a guard the join
+   * transaction runs under a row lock, so a switch withdrawn in between wins.
+   */
+  async fieldManageTarget(
+    organizationId: string,
+    clientId: string,
+  ): Promise<{
+    farmOrganizationId: string;
+    species: string | null;
+    guard: (tx: Knex.Transaction) => Promise<void>;
+  }> {
+    const c = await this.mustFind(organizationId, clientId);
+    const check = (x: ClinicClient): string => {
+      if (x.kind !== 'FIELD' || !x.farmOrganizationId) throw new NotFoundError('Client not found');
+      if (x.archivedAt) {
+        throw new ConflictError('This field is archived — restore it first', {
+          code: ErrorCode.CLINIC_CLIENT_ARCHIVED,
+        });
+      }
+      if (!this.fieldManageOpen(x)) {
+        throw new ForbiddenError('The farm owner has not allowed this clinic to manage the field', {
+          code: ErrorCode.CLINIC_FIELD_MANAGE_NOT_ALLOWED,
+        });
+      }
+      return x.farmOrganizationId;
+    };
+    const farmOrganizationId = check(c);
+    const farms = await this.clients.findFarmsByIds([farmOrganizationId]);
+    return {
+      farmOrganizationId,
+      species: farms.get(farmOrganizationId)?.species ?? null,
+      guard: async (tx) => {
+        const locked = await this.lockInOrg(organizationId, clientId, tx);
+        if (check(locked) !== farmOrganizationId) throw new NotFoundError('Client not found');
+      },
+    };
+  }
+
+  /** End (LEFT) the farm memberships that came through this clinic relationship. */
+  private async endFieldManagement(
+    tx: Knex.Transaction,
+    c: ClinicClient,
+    actor: ClinicClientActor,
+    reason: 'revoked' | 'client_left' | 'clinic_archived',
+  ): Promise<Array<{ organizationId: string; userId: string }>> {
+    if (c.kind !== 'FIELD') return [];
+    const rows: Array<{ id: string; organization_id: string; user_id: string }> = await tx(
+      'organization_memberships',
+    )
+      .where({ via_clinic_client_id: c.id, status: 'ACTIVE' })
+      .forUpdate()
+      .select('id', 'organization_id', 'user_id');
+    for (const m of rows) {
+      await tx('organization_memberships')
+        .where({ id: m.id })
+        .update({ status: 'LEFT', updated_at: tx.fn.now() });
+      await tx('organization_supervisor_permissions').where({ membership_id: m.id }).del();
+      await this.audit.record(
+        {
+          action: AuditAction.ORGANIZATION_MEMBER_REMOVED,
+          entityType: AuditEntityType.ORGANIZATION_MEMBERSHIP,
+          entityId: m.id,
+          actorUserId: actor.actorUserId,
+          metadata: {
+            organizationId: m.organization_id,
+            organizationType: 'FARM',
+            userId: m.user_id,
+            roleKey: 'VETERINARIAN',
+            reason: `clinic_field_manage_${reason}`,
+            clinicOrganizationId: c.organizationId,
+            clinicClientId: c.id,
+          },
+          context: actor.context,
+        },
+        tx,
+      );
+    }
+    return rows.map((m) => ({ organizationId: m.organization_id, userId: m.user_id }));
+  }
+
+  /** After the commit: the same event a normal removal emits (live permission refresh). */
+  private publishMembershipsEnded(ended: Array<{ organizationId: string; userId: string }>): void {
+    for (const m of ended) {
+      this.events.publish('organization.member.removed', {
+        organizationId: m.organizationId,
+        userId: m.userId,
+        reason: 'clinic_field_manage_ended',
+      });
+    }
   }
 
   // =====================================================================
@@ -1284,6 +1453,7 @@ export class ClinicClientService {
           farm: farm
             ? { id: farm.id, name: farm.name, publicCode: farm.publicCode, species: farm.species }
             : null,
+          fieldManageAllowed: this.fieldManageOpen(c),
           archivedAt: c.archivedAt?.toISOString() ?? null,
           archiveReason: c.archiveReason,
           sections: s.sections,
@@ -1325,6 +1495,7 @@ export class ClinicClientService {
           logoUrl: await this.readUrl(clinic.logoKey),
         },
         farm: farm ? { id: farm.id, name: farm.name, publicCode: farm.publicCode } : null,
+        fieldManageAllowed: !previous && this.fieldManageOpen(c),
         // Only a current, accepted relationship exposes sections.
         sections:
           c.linkStatus === 'LINKED' && !previous

@@ -159,4 +159,6 @@ export const ClinicClientEvent = {
   LINK_ACCEPTED: 'clinic.client.link.accepted',
   LINK_DECLINED: 'clinic.client.link.declined',
   LEFT: 'clinic.client.left',
+  /** The farm owner allowed / withdrew "إدارة الحقل" for a linked clinic. */
+  FIELD_MANAGE_CHANGED: 'clinic.client.field_manage.changed',
 } as const;

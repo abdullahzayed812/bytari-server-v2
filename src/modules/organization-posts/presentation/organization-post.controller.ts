@@ -11,6 +11,8 @@ import type {
   PostActor,
 } from '../application/organization-post.service.js';
 import type {
+  CommentsQuery,
+  CreateCommentBody,
   CreatePostBody,
   ListPostsQuery,
   MediaUploadBody,
@@ -21,6 +23,7 @@ import type {
 
 type OrgParams = { organizationId: string };
 type PostParams = OrgParams & { postId: string };
+type CommentParams = PostParams & { commentId: string };
 
 /** Thin HTTP adapter — every rule lives in {@link OrganizationPostService}. */
 export class OrganizationPostController {
@@ -79,12 +82,71 @@ export class OrganizationPostController {
   publicList = async (req: Request, res: Response): Promise<void> => {
     const { organizationId } = validatedParams<OrgParams>(req);
     const q = validatedQuery<PublicPostsQuery>(req);
-    const { items, total } = await this.posts.publicList(organizationId, q.page, q.pageSize);
+    const { items, total } = await this.posts.publicList(
+      organizationId,
+      q.page,
+      q.pageSize,
+      requireAuth(req).userId,
+    );
     sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
   };
 
   publicGet = async (req: Request, res: Response): Promise<void> => {
     const { organizationId, postId } = validatedParams<PostParams>(req);
-    sendSuccess(res, await this.posts.publicGet(organizationId, postId));
+    sendSuccess(res, await this.posts.publicGet(organizationId, postId, requireAuth(req).userId));
   };
+
+  like = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, postId } = validatedParams<PostParams>(req);
+    sendSuccess(
+      res,
+      await this.posts.setLiked(organizationId, postId, true, requireAuth(req).userId),
+    );
+  };
+
+  unlike = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, postId } = validatedParams<PostParams>(req);
+    sendSuccess(
+      res,
+      await this.posts.setLiked(organizationId, postId, false, requireAuth(req).userId),
+    );
+  };
+
+  private comments =
+    (scope: 'public' | 'manage') =>
+    async (req: Request, res: Response): Promise<void> => {
+      const { organizationId, postId } = validatedParams<PostParams>(req);
+      const q = validatedQuery<CommentsQuery>(req);
+      const { items, total } = await this.posts.listComments(organizationId, postId, {
+        page: q.page,
+        pageSize: q.pageSize,
+        scope,
+        viewerUserId: requireAuth(req).userId,
+      });
+      sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
+    };
+
+  publicComments = this.comments('public');
+  manageComments = this.comments('manage');
+
+  addComment = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, postId } = validatedParams<PostParams>(req);
+    const { body } = validatedBody<CreateCommentBody>(req);
+    sendSuccess(
+      res,
+      await this.posts.addComment(organizationId, postId, body, this.actor(req)),
+      StatusCodes.CREATED,
+    );
+  };
+
+  private removeComment =
+    (by: 'AUTHOR' | 'CLINIC') =>
+    async (req: Request, res: Response): Promise<void> => {
+      const { organizationId, postId, commentId } = validatedParams<CommentParams>(req);
+      await this.posts.deleteComment(organizationId, postId, commentId, by, this.actor(req));
+      sendSuccess(res, { id: commentId, deleted: true });
+    };
+
+  deleteOwnComment = this.removeComment('AUTHOR');
+  moderateComment = this.removeComment('CLINIC');
 }

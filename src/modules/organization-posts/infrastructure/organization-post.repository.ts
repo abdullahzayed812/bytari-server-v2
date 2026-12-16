@@ -2,10 +2,25 @@ import type { Knex } from 'knex';
 
 import { whereTextSearch } from '../../../shared/database/search.js';
 import type { PostFilter, PostStatus } from '../domain/organization-post.constants.js';
-import type { PostMediaInput, PostMediaRow, PostRow } from '../domain/organization-post.types.js';
+import type {
+  PostCommentRow,
+  PostEngagement,
+  PostMediaInput,
+  PostMediaRow,
+  PostRow,
+} from '../domain/organization-post.types.js';
 
 const POSTS = 'organization_posts';
 const MEDIA = 'organization_post_media';
+const LIKES = 'organization_post_likes';
+const COMMENTS = 'organization_post_comments';
+
+/** A comment joined with its author's display data. */
+export interface PostCommentWithAuthor extends PostCommentRow {
+  first_name: string | null;
+  last_name: string | null;
+  avatar_key: string | null;
+}
 
 export interface PostFields {
   title: string | null;
@@ -197,5 +212,114 @@ export class OrganizationPostRepository {
     const q = this.db(MEDIA).where({ storage_key: storageKey });
     if (postId) q.whereNot({ post_id: postId });
     return Boolean(await q.first('id'));
+  }
+
+  // =====================================================================
+  // engagement — likes and comments
+  // =====================================================================
+
+  /** Like / comment counts per post, plus whether `userId` liked each. */
+  async engagement(postIds: string[], userId: string | null): Promise<Map<string, PostEngagement>> {
+    const out = new Map<string, PostEngagement>();
+    if (postIds.length === 0) return out;
+    for (const id of postIds) out.set(id, { likeCount: 0, commentCount: 0, likedByMe: false });
+    const likes = await this.db(LIKES)
+      .whereIn('post_id', postIds)
+      .groupBy('post_id')
+      .select(
+        'post_id',
+        this.db.raw('COUNT(*)::int AS n'),
+        this.db.raw('BOOL_OR(user_id = ?) AS mine', [
+          userId ?? '00000000-0000-0000-0000-000000000000',
+        ]),
+      );
+    for (const r of likes) {
+      const e = out.get(r.post_id)!;
+      e.likeCount = Number(r.n);
+      e.likedByMe = Boolean(userId) && r.mine === true;
+    }
+    const comments = await this.db(COMMENTS)
+      .whereIn('post_id', postIds)
+      .groupBy('post_id')
+      .select('post_id', this.db.raw('COUNT(*)::int AS n'));
+    for (const r of comments) out.get(r.post_id)!.commentCount = Number(r.n);
+    return out;
+  }
+
+  /** Idempotent like; returns nothing (the caller re-reads the counts). */
+  async like(postId: string, userId: string): Promise<void> {
+    await this.db(LIKES)
+      .insert({ post_id: postId, user_id: userId })
+      .onConflict(['post_id', 'user_id'])
+      .ignore();
+  }
+
+  async unlike(postId: string, userId: string): Promise<void> {
+    await this.db(LIKES).where({ post_id: postId, user_id: userId }).delete();
+  }
+
+  /** Oldest first (a conversation reads top-down). */
+  async listComments(
+    organizationId: string,
+    postId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: PostCommentWithAuthor[]; total: number }> {
+    const q = this.db(`${COMMENTS} as c`).where({
+      'c.organization_id': organizationId,
+      'c.post_id': postId,
+    });
+    const countRows = (await q.clone().count<{ count: string }[]>('* as count')) as Array<{
+      count: string;
+    }>;
+    const items = (await q
+      .leftJoin('users as u', 'u.id', 'c.user_id')
+      .select('c.*', 'u.first_name', 'u.last_name', 'u.avatar_key')
+      .orderBy([
+        { column: 'c.created_at', order: 'asc' },
+        { column: 'c.id', order: 'asc' },
+      ])
+      .limit(pageSize)
+      .offset((page - 1) * pageSize)) as PostCommentWithAuthor[];
+    return { items, total: Number(countRows[0]?.count ?? 0) };
+  }
+
+  async insertComment(
+    organizationId: string,
+    postId: string,
+    userId: string,
+    body: string,
+    trx: Knex.Transaction,
+  ): Promise<PostCommentRow> {
+    const [row] = (await trx(COMMENTS)
+      .insert({ organization_id: organizationId, post_id: postId, user_id: userId, body })
+      .returning('*')) as PostCommentRow[];
+    return row!;
+  }
+
+  async findCommentWithAuthor(commentId: string): Promise<PostCommentWithAuthor | null> {
+    const row = await this.db(`${COMMENTS} as c`)
+      .leftJoin('users as u', 'u.id', 'c.user_id')
+      .where('c.id', commentId)
+      .first('c.*', 'u.first_name', 'u.last_name', 'u.avatar_key');
+    return row ?? null;
+  }
+
+  /** The comment, scoped to the organization AND post in the URL (else null → 404). */
+  async lockComment(
+    organizationId: string,
+    postId: string,
+    commentId: string,
+    trx: Knex.Transaction,
+  ): Promise<PostCommentRow | null> {
+    const row = (await trx(COMMENTS)
+      .where({ id: commentId, organization_id: organizationId, post_id: postId })
+      .forUpdate()
+      .first()) as PostCommentRow | undefined;
+    return row ?? null;
+  }
+
+  async deleteComment(commentId: string, trx: Knex.Transaction): Promise<void> {
+    await trx(COMMENTS).where({ id: commentId }).delete();
   }
 }

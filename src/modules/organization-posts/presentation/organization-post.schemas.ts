@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { paginationQuerySchema } from '../../../shared/http/pagination.js';
 import {
   POST_BODY_MAX,
+  POST_COMMENT_MAX,
   POST_FILTERS,
   POST_MEDIA_KINDS,
   POST_MEDIA_MAX,
@@ -12,6 +13,7 @@ import {
 
 export const orgParamsSchema = z.object({ organizationId: z.string().uuid() });
 export const postParamsSchema = orgParamsSchema.extend({ postId: z.string().uuid() });
+export const commentParamsSchema = postParamsSchema.extend({ commentId: z.string().uuid() });
 
 export const listPostsQuerySchema = paginationQuerySchema.extend({
   filter: z.enum(POST_FILTERS).default('ALL'),
@@ -65,3 +67,11 @@ export const mediaUploadBodySchema = z
   })
   .strict();
 export type MediaUploadBody = z.infer<typeof mediaUploadBodySchema>;
+
+export const commentsQuerySchema = paginationQuerySchema;
+export type CommentsQuery = z.infer<typeof commentsQuerySchema>;
+
+export const createCommentBodySchema = z
+  .object({ body: z.string().trim().min(1).max(POST_COMMENT_MAX) })
+  .strict();
+export type CreateCommentBody = z.infer<typeof createCommentBodySchema>;

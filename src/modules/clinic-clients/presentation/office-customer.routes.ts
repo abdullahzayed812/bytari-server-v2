@@ -17,6 +17,7 @@ import {
   customerLinkBodySchema,
   listCustomersQuerySchema,
   organizationIdParamSchema,
+  saveCustomerSectionsBodySchema,
   updateCustomerBodySchema,
 } from './clinic-client.schemas.js';
 
@@ -81,6 +82,22 @@ export function createOfficeCustomerRouter(c: Container): Router {
     validate({ params: organizationIdParamSchema }),
     ...read,
     asyncHandler(ctrl.customerCounts),
+  );
+  // "تخصيص الأيقونات" — the same section settings as a clinic's breeders,
+  // kind fixed to CUSTOMER (one / all / future / all+future).
+  r.get(
+    `${base}/section-defaults`,
+    c.authenticate,
+    validate({ params: organizationIdParamSchema }),
+    ...read,
+    asyncHandler(ctrl.customerSectionDefaults),
+  );
+  r.put(
+    `${base}/sections`,
+    c.authenticate,
+    validate({ params: organizationIdParamSchema, body: saveCustomerSectionsBodySchema }),
+    ...manage,
+    asyncHandler(ctrl.saveSections),
   );
   r.post(
     base,

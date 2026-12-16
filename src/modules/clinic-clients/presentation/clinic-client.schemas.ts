@@ -87,18 +87,39 @@ const sectionSchema = z
   })
   .strict();
 
-export const sectionsQuerySchema = z.object({ kind: z.enum(CLINIC_CLIENT_KINDS) });
-export type SectionsQuery = z.infer<typeof sectionsQuerySchema>;
+/**
+ * A clinic customizes its breeder / field layouts only; an office its customer
+ * layout only (on its own routes) — so the two configurations never touch.
+ */
+const CLINIC_SECTION_KINDS = ['BREEDER', 'FIELD'] as const;
+
+export const sectionsQuerySchema = z.object({ kind: z.enum(CLINIC_SECTION_KINDS) });
+export type SectionsQuery = { kind: (typeof CLINIC_CLIENT_KINDS)[number] };
 
 export const saveSectionsBodySchema = z
   .object({
-    kind: z.enum(CLINIC_CLIENT_KINDS),
+    kind: z.enum(CLINIC_SECTION_KINDS),
     clientId: z.string().uuid().optional(),
     scope: z.enum(SECTION_SETTINGS_SCOPES),
     sections: z.array(sectionSchema).max(CLINIC_CLIENT_SECTION_KEYS.length),
   })
   .strict();
-export type SaveSectionsBody = z.infer<typeof saveSectionsBodySchema>;
+export type SaveSectionsBody = Omit<z.infer<typeof saveSectionsBodySchema>, 'kind'> & {
+  kind: (typeof CLINIC_CLIENT_KINDS)[number];
+};
+
+/**
+ * `/office-customers/sections` — the office's customer layout ("تخصيص
+ * الأيقونات"). The kind is fixed to CUSTOMER by the route, never the body.
+ */
+export const saveCustomerSectionsBodySchema = z
+  .object({
+    clientId: z.string().uuid().optional(),
+    scope: z.enum(SECTION_SETTINGS_SCOPES),
+    sections: z.array(sectionSchema).max(CLINIC_CLIENT_SECTION_KEYS.length),
+  })
+  .strict()
+  .transform((b) => ({ ...b, kind: 'CUSTOMER' as const }));
 
 const filename = z
   .string()
@@ -135,6 +156,10 @@ export type MyRelationsQuery = z.infer<typeof myRelationsQuerySchema>;
 
 export const respondBodySchema = z.object({ accept: z.boolean() }).strict();
 export type RespondBody = z.infer<typeof respondBodySchema>;
+
+/** The farm owner's "allow this clinic to manage the field" switch. */
+export const fieldManageBodySchema = z.object({ allowed: z.boolean() }).strict();
+export type FieldManageBody = z.infer<typeof fieldManageBodySchema>;
 
 // --- Veterinary Office Dashboard V47 — customers ("الزبائن") -----------------
 

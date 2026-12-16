@@ -16,6 +16,7 @@ import {
   createBreederBodySchema,
   farmLookupBodySchema,
   fieldLinkBodySchema,
+  fieldManageBodySchema,
   listClientsQuerySchema,
   myRelationsQuerySchema,
   organizationIdParamSchema,
@@ -41,7 +42,7 @@ const withClinic: RequestHandler = asyncHandler((req, _res, next) => {
  * clinic operability (an expired subscription locks owner and staff alike).
  */
 export function createOrgClinicClientRouter(c: Container): Router {
-  const ctrl = new ClinicClientController(c.clinicClientService);
+  const ctrl = new ClinicClientController(c.clinicClientService, c.farmJoinService);
   const { withOrganization, authorizeOrg } = createOrganizationMiddleware({
     organizations: c.organizationRepository,
     authz: c.authorizationService,
@@ -133,6 +134,13 @@ export function createOrgClinicClientRouter(c: Container): Router {
     ...manage,
     asyncHandler(ctrl.cancelLink),
   );
+  // "إدارة الحقل" — join the field's farm as VETERINARIAN (owner-allowed only).
+  r.post(
+    `${base}/:clientId/manage-field`,
+    validate({ params: clientParamsSchema }),
+    ...manage,
+    asyncHandler(ctrl.manageField),
+  );
   r.post(
     `${base}/:clientId/archive`,
     validate({ params: clientParamsSchema }),
@@ -182,6 +190,12 @@ export function createMyClinicRelationsRouter(c: Container): Router {
     '/:relationId/leave',
     validate({ params: relationIdParamSchema }),
     asyncHandler(ctrl.leave),
+  );
+  // FIELD only, the farm's owner: allow / withdraw "إدارة الحقل" for this clinic.
+  r.put(
+    '/:relationId/field-manage',
+    validate({ params: relationIdParamSchema, body: fieldManageBodySchema }),
+    asyncHandler(ctrl.setFieldManage),
   );
   return r;
 }
