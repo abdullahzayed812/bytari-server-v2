@@ -251,6 +251,8 @@ import { AdSlideRepository } from './modules/advertisements/infrastructure/ad-sl
 import { AdvertisementService } from './modules/advertisements/application/advertisement.service.js';
 import { HomeSectionImageRepository } from './modules/home-sections/infrastructure/home-section-image.repository.js';
 import { HomeSectionImageService } from './modules/home-sections/application/home-section-image.service.js';
+import { SectionVisibilityRepository } from './modules/home-sections/infrastructure/section-visibility.repository.js';
+import { SectionVisibilityService } from './modules/home-sections/application/section-visibility.service.js';
 import { FeaturedOrganizationRepository } from './modules/home-sections/infrastructure/featured-organization.repository.js';
 import { FeaturedOrganizationService } from './modules/home-sections/application/featured-organization.service.js';
 import {
@@ -531,6 +533,7 @@ export interface Container {
   advertisementService: AdvertisementService;
   homeSectionImageRepository: HomeSectionImageRepository;
   homeSectionImageService: HomeSectionImageService;
+  sectionVisibilityService: SectionVisibilityService;
   featuredOrganizationRepository: FeaturedOrganizationRepository;
   featuredOrganizationService: FeaturedOrganizationService;
 
@@ -1760,6 +1763,12 @@ export function createContainer(deps: ContainerDeps): Container {
     auditService,
     logger,
   );
+  // Sections-page visibility switches (e.g. the Veterinary Syndicate section).
+  const sectionVisibilityService = new SectionVisibilityService(
+    db,
+    new SectionVisibilityRepository(db),
+    auditService,
+  );
   // Featured clinics / offices of the home carousel (existing organizations only).
   const featuredOrganizationRepository = new FeaturedOrganizationRepository(db);
   const featuredOrganizationService = new FeaturedOrganizationService(
@@ -2119,6 +2128,7 @@ export function createContainer(deps: ContainerDeps): Container {
     advertisementService,
     homeSectionImageRepository,
     homeSectionImageService,
+    sectionVisibilityService,
     featuredOrganizationRepository,
     featuredOrganizationService,
     supervisorRepository,

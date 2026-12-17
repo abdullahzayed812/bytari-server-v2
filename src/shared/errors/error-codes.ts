@@ -271,6 +271,8 @@ export const ErrorCode = {
   SYNDICATE_NO_MEMBERS: 'SYNDICATE_NO_MEMBERS',
   /** A main syndicate cannot be deleted while it still has active branches. */
   SYNDICATE_HAS_BRANCHES: 'SYNDICATE_HAS_BRANCHES',
+  /** The admin switched the Veterinary Syndicate section off (browse / join / submit closed). */
+  SYNDICATE_SECTION_DISABLED: 'SYNDICATE_SECTION_DISABLED',
   /** Approve / reject on a market advertisement that is no longer PENDING. */
   MARKET_OFFER_NOT_PENDING: 'MARKET_OFFER_NOT_PENDING',
 

@@ -24,3 +24,10 @@ export const homeSectionRegisterImageBodySchema = z
   })
   .strict();
 export type HomeSectionRegisterImageBody = z.infer<typeof homeSectionRegisterImageBodySchema>;
+
+/** `PATCH /admin/home-sections/visibility` — at least one switch, booleans only. */
+export const sectionVisibilityBodySchema = z
+  .object({ veterinarySyndicateSectionEnabled: z.boolean().optional() })
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: 'At least one setting is required' });
+export type SectionVisibilityBody = z.infer<typeof sectionVisibilityBodySchema>;

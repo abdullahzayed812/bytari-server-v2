@@ -11,3 +11,6 @@ export {
 export * from './domain/featured-organization.types.js';
 export { FeaturedOrganizationRepository } from './infrastructure/featured-organization.repository.js';
 export { FeaturedOrganizationService } from './application/featured-organization.service.js';
+export * from './domain/section-visibility.constants.js';
+export { SectionVisibilityRepository } from './infrastructure/section-visibility.repository.js';
+export { SectionVisibilityService } from './application/section-visibility.service.js';

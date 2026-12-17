@@ -48,6 +48,15 @@ const keyParam = {
 const imageMime = { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp'] };
 
 const schemas: Obj = {
+  SectionVisibility: {
+    type: 'object',
+    properties: {
+      veterinarySyndicateSectionEnabled: {
+        type: 'boolean',
+        description: 'Stored as VETERINARY_SYNDICATE_SECTION_ENABLED; default true.',
+      },
+    },
+  },
   HomeSectionImage: {
     type: 'object',
     properties: {
@@ -74,7 +83,46 @@ const tags = [
 const list = dataOf({ type: 'array', items: { $ref: '#/components/schemas/HomeSectionImage' } });
 const one = dataOf({ $ref: '#/components/schemas/HomeSectionImage' });
 
+const visibility = dataOf({ $ref: '#/components/schemas/SectionVisibility' });
+
 const paths: Obj = {
+  '/home-sections/visibility': {
+    get: {
+      tags: T,
+      summary:
+        'Sections-page switches (effective values; unsaved = default true) — any authenticated user',
+      security: bearer,
+      responses: { 200: ok('Switches', visibility), ...errs(401) },
+    },
+  },
+  '/admin/home-sections/visibility': {
+    get: {
+      tags: T,
+      summary: 'Sections-page switches — home_section.manage',
+      security: bearer,
+      responses: { 200: ok('Switches', visibility), ...errs(401, 403) },
+    },
+    patch: {
+      tags: T,
+      summary:
+        'Show / hide a Sections-page section (audited old → new) — home_section.manage. Off closes syndicate browse / pin / register / new submissions (403 SYNDICATE_SECTION_DISABLED) for non-admins; no data is deleted.',
+      security: bearer,
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              minProperties: 1,
+              properties: { veterinarySyndicateSectionEnabled: { type: 'boolean' } },
+            },
+          },
+        },
+      },
+      responses: { 200: ok('Saved switches', visibility), ...errs(401, 403, 422) },
+    },
+  },
   '/home-sections': {
     get: {
       tags: T,

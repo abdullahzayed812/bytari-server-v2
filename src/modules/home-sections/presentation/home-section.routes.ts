@@ -23,18 +23,23 @@ import {
   homeSectionKeyParamSchema,
   homeSectionRegisterImageBodySchema,
   homeSectionUploadUrlBodySchema,
+  sectionVisibilityBodySchema,
 } from './home-section.schemas.js';
+import { SectionVisibilityController } from './section-visibility.controller.js';
 
 /**
- * `GET /home-sections` and `GET /home-sections/featured-organizations?placement=`
- * — any authenticated user (both home pages read them).
+ * `GET /home-sections`, `GET /home-sections/featured-organizations?placement=`
+ * and `GET /home-sections/visibility` (the Sections-page switches) — any
+ * authenticated user (the home / Sections pages read them).
  */
 export function createPublicHomeSectionRouter(c: Container): Router {
   const ctrl = new HomeSectionController(c.homeSectionImageService);
   const featured = new FeaturedOrganizationController(c.featuredOrganizationService);
+  const visibility = new SectionVisibilityController(c.sectionVisibilityService);
   const r = Router();
   r.use(c.authenticate);
   r.get('/', asyncHandler(ctrl.list));
+  r.get('/visibility', asyncHandler(visibility.view));
   r.get(
     '/featured-organizations',
     validate({ query: featuredPlacementQuerySchema }),
@@ -44,7 +49,7 @@ export function createPublicHomeSectionRouter(c: Container): Router {
 }
 
 /**
- * `/admin/home-sections*` — section images: `authorize('home_section.manage')`
+ * `/admin/home-sections*` — section images and Sections-page visibility: `authorize('home_section.manage')`
  * (held by no base role → ADMIN override only). Featured clinics / offices:
  * `featured_organization.manage` (ADMIN or a FEATURED_CLINICS supervisor) —
  * `home_section.manage` is still accepted there so existing holders keep it.
@@ -74,6 +79,16 @@ export function createAdminHomeSectionRouter(c: Container): Router {
   r.use(c.authenticate);
 
   r.get('/', manage, asyncHandler(ctrl.list));
+
+  // Sections-page visibility switches ("إظهار قسم نقابة الأطباء البيطريين").
+  const visibility = new SectionVisibilityController(c.sectionVisibilityService);
+  r.get('/visibility', manage, asyncHandler(visibility.view));
+  r.patch(
+    '/visibility',
+    manage,
+    validate({ body: sectionVisibilityBodySchema }),
+    asyncHandler(visibility.update),
+  );
 
   // Featured clinics / offices of the home carousel (before `/:key/...`).
   // Picker for the add form: ACTIVE organizations of the placement's type

@@ -1,8 +1,13 @@
-import { Router } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { ForbiddenError } from '../../../shared/errors/app-error.js';
+import { ErrorCode } from '../../../shared/errors/error-codes.js';
+import { sendSuccess } from '../../../shared/http/response.js';
 import { asyncHandler } from '../../../shared/http/async-handler.js';
 import { validate } from '../../../shared/http/validate.js';
 import type { Container } from '../../../container.js';
+import { requireAuth } from '../../auth/authenticate.middleware.js';
+import { HOME_SECTION_PERMISSION_KEY } from '../../home-sections/domain/home-section.constants.js';
 import { createOrganizationMiddleware } from '../../organizations/presentation/organization.middleware.js';
 import {
   AdminSyndicateController,
@@ -65,6 +70,29 @@ export function createSyndicateRouter(c: Container): Router {
     authz: c.authorizationService,
   });
 
+  /**
+   * The admin's "إظهار قسم نقابة الأطباء البيطريين" switch. While it is off,
+   * the section's public front door is closed for everyone but the platform
+   * Admin (holder of `home_section.manage`): browsing syndicates / branches,
+   * pinning, registering and sending new requests. Nothing is deleted, and
+   * existing data stays reachable — a syndicate's profile / announcements /
+   * services, the caller's own registrations and submissions, and every
+   * officer-side management route keep working — so re-enabling restores
+   * the section exactly as it was.
+   */
+  const sectionOpenFor = async (req: Request): Promise<boolean> =>
+    (await c.sectionVisibilityService.isEnabled('VETERINARY_SYNDICATE_SECTION_ENABLED')) ||
+    c.authorizationService.can(requireAuth(req), HOME_SECTION_PERMISSION_KEY);
+  const requireSectionEnabled: RequestHandler = asyncHandler(async (req, _res, next) => {
+    if (await sectionOpenFor(req)) {
+      next();
+      return;
+    }
+    throw new ForbiddenError('The Veterinary Syndicate section is disabled', {
+      code: ErrorCode.SYNDICATE_SECTION_DISABLED,
+    });
+  });
+
   const r = Router();
   r.use(c.authenticate);
 
@@ -102,9 +130,21 @@ export function createSyndicateRouter(c: Container): Router {
   );
 
   // --- browse (public) ---------------------------------------------
-  r.get('/', validate({ query: syndicateBrowseQuerySchema }), asyncHandler(syndicates.listMain));
-  // pinned to the Veterinarian Home (before `/:organizationId`)
-  r.get('/pinned', asyncHandler(syndicates.listPinned));
+  r.get(
+    '/',
+    requireSectionEnabled,
+    validate({ query: syndicateBrowseQuerySchema }),
+    asyncHandler(syndicates.listMain),
+  );
+  // pinned to the Veterinarian Home (before `/:organizationId`); an empty
+  // list (not an error) while the section is off, so Home simply omits it.
+  r.get(
+    '/pinned',
+    asyncHandler(async (req, res) => {
+      if (await sectionOpenFor(req)) await syndicates.listPinned(req, res);
+      else sendSuccess(res, []);
+    }),
+  );
   r.get(
     '/:organizationId',
     validate({ params: organizationIdParamSchema }),
@@ -114,6 +154,7 @@ export function createSyndicateRouter(c: Container): Router {
   // approved veterinarian (or Admin); enforced in `SyndicateService`.
   r.put(
     '/:organizationId/pin',
+    requireSectionEnabled,
     validate({
       params: organizationIdParamSchema,
       body: z.object({ pinned: z.boolean() }).strict(),
@@ -122,6 +163,7 @@ export function createSyndicateRouter(c: Container): Router {
   );
   r.get(
     '/:organizationId/branches',
+    requireSectionEnabled,
     validate({ params: organizationIdParamSchema, query: syndicateBrowseQuerySchema }),
     asyncHandler(syndicates.listBranches),
   );
@@ -189,6 +231,7 @@ export function createSyndicateRouter(c: Container): Router {
   // submit, but the controller still needs `req.organization` resolved.
   r.post(
     '/:organizationId/submissions',
+    requireSectionEnabled,
     validate({ params: organizationIdParamSchema, body: createSubmissionBodySchema }),
     withOrganization,
     asyncHandler(submissions.create),
@@ -234,6 +277,7 @@ export function createSyndicateRouter(c: Container): Router {
   // --- registration ("التسجيل في النقابة") — any authenticated user ------
   r.post(
     '/:organizationId/registration',
+    requireSectionEnabled,
     validate({ params: organizationIdParamSchema }),
     asyncHandler(members.register),
   );

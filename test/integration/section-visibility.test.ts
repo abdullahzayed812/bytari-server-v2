@@ -1,0 +1,206 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { buildTestApp } from '../helpers/app.js';
+import { closeTestDb, ensureSchema, getTestDb, resetDb } from '../helpers/db.js';
+import {
+  bearer,
+  createSyndicate,
+  registerAdmin,
+  registerApprovedVet,
+  registerModerator,
+  registerUser,
+} from '../helpers/factories.js';
+
+const { app } = buildTestApp();
+const API = '/api/v1';
+
+beforeAll(() => ensureSchema());
+beforeEach(() => resetDb());
+afterAll(() => closeTestDb());
+
+const publicView = (token: string) =>
+  request(app).get(`${API}/home-sections/visibility`).set(bearer(token));
+const setSyndicate = (token: string, enabled: unknown) =>
+  request(app)
+    .patch(`${API}/admin/home-sections/visibility`)
+    .set(bearer(token))
+    .send({ veterinarySyndicateSectionEnabled: enabled });
+const syn = (path: string) => `${API}/syndicates${path}`;
+
+describe('Sections-page visibility — Veterinary Syndicate switch', () => {
+  it('defaults to enabled with no saved row (existing behaviour kept)', async () => {
+    const user = await registerUser(app);
+    const res = await publicView(user.accessToken);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ veterinarySyndicateSectionEnabled: true });
+    expect(await getTestDb()('section_visibility_settings').count('* as n').first()).toEqual({
+      n: '0',
+    });
+  });
+
+  it('an admin disables and re-enables it; every user (any session) reads the saved value; each change is audited', async () => {
+    const admin = await registerAdmin(app);
+    const vet = await registerApprovedVet(app);
+
+    const off = await setSyndicate(admin.accessToken, false);
+    expect(off.status).toBe(200);
+    expect(off.body.data.veterinarySyndicateSectionEnabled).toBe(false);
+    expect((await publicView(vet.accessToken)).body.data.veterinarySyndicateSectionEnabled).toBe(
+      false,
+    );
+    // A brand-new session (fresh login) still sees the persisted value.
+    const login = await request(app)
+      .post(`${API}/auth/login`)
+      .send({ email: vet.email, password: vet.password });
+    expect(login.status).toBe(200);
+    const fresh = await publicView(
+      login.body.data.tokens?.accessToken ?? login.body.data.accessToken,
+    );
+    expect(fresh.body.data.veterinarySyndicateSectionEnabled).toBe(false);
+    // Admin read reflects it too.
+    const adminView = await request(app)
+      .get(`${API}/admin/home-sections/visibility`)
+      .set(bearer(admin.accessToken));
+    expect(adminView.body.data.veterinarySyndicateSectionEnabled).toBe(false);
+
+    const on = await setSyndicate(admin.accessToken, true);
+    expect(on.body.data.veterinarySyndicateSectionEnabled).toBe(true);
+    expect((await publicView(vet.accessToken)).body.data.veterinarySyndicateSectionEnabled).toBe(
+      true,
+    );
+
+    // Saving the same value again is not a change → not audited.
+    await setSyndicate(admin.accessToken, true);
+
+    const audits = await getTestDb()('audit_logs')
+      .where({ action: 'SECTION_VISIBILITY_UPDATED' })
+      .orderBy('created_at', 'asc');
+    expect(audits).toHaveLength(2);
+    expect(audits.map((a) => a.actor_user_id)).toEqual([admin.id, admin.id]);
+    expect(audits.map((a) => a.metadata)).toEqual([
+      { key: 'VETERINARY_SYNDICATE_SECTION_ENABLED', oldValue: true, newValue: false },
+      { key: 'VETERINARY_SYNDICATE_SECTION_ENABLED', oldValue: false, newValue: true },
+    ]);
+  });
+
+  it('non-admins cannot read the admin view or change the switch; bad values are rejected', async () => {
+    const admin = await registerAdmin(app);
+    const vet = await registerApprovedVet(app);
+    const mod = await registerModerator(app);
+    expect((await setSyndicate(vet.accessToken, false)).status).toBe(403);
+    expect((await setSyndicate(mod.accessToken, false)).status).toBe(403);
+    expect(
+      (await request(app).get(`${API}/admin/home-sections/visibility`).set(bearer(vet.accessToken)))
+        .status,
+    ).toBe(403);
+    expect(
+      (await request(app).patch(`${API}/admin/home-sections/visibility`).send({})).status,
+    ).toBe(401);
+    expect((await setSyndicate(admin.accessToken, 'no')).status).toBe(422);
+    const empty = await request(app)
+      .patch(`${API}/admin/home-sections/visibility`)
+      .set(bearer(admin.accessToken))
+      .send({});
+    expect(empty.status).toBe(422);
+    const unknown = await request(app)
+      .patch(`${API}/admin/home-sections/visibility`)
+      .set(bearer(admin.accessToken))
+      .send({ somethingElse: true });
+    expect(unknown.status).toBe(422);
+    // Nothing changed.
+    expect((await publicView(vet.accessToken)).body.data.veterinarySyndicateSectionEnabled).toBe(
+      true,
+    );
+  });
+
+  it('disabled closes the syndicate front door for non-admins without deleting data; re-enabling restores it', async () => {
+    const admin = await registerAdmin(app);
+    const vet = await registerApprovedVet(app);
+    const other = await registerApprovedVet(app);
+    const s = await createSyndicate(app, admin.accessToken, { name: 'نقابة بغداد' });
+
+    // Existing data before disabling: a registration, a submission, a pin.
+    expect(
+      (
+        await request(app)
+          .post(syn(`/${s.id}/registration`))
+          .set(bearer(vet.accessToken))
+      ).status,
+    ).toBe(201);
+    const sub = await request(app)
+      .post(syn(`/${s.id}/submissions`))
+      .set(bearer(vet.accessToken))
+      .send({ kind: 'INQUIRY', message: 'سؤال' });
+    expect(sub.status).toBe(201);
+    expect(
+      (
+        await request(app)
+          .put(syn(`/${s.id}/pin`))
+          .set(bearer(vet.accessToken))
+          .send({ pinned: true })
+      ).status,
+    ).toBe(200);
+
+    await setSyndicate(admin.accessToken, false);
+
+    // Browse / branches / join / new requests / pin: closed (403 with a stable code).
+    for (const res of [
+      await request(app).get(syn('/')).set(bearer(vet.accessToken)),
+      await request(app)
+        .get(syn(`/${s.id}/branches`))
+        .set(bearer(vet.accessToken)),
+      await request(app)
+        .post(syn(`/${s.id}/registration`))
+        .set(bearer(other.accessToken)),
+      await request(app)
+        .post(syn(`/${s.id}/submissions`))
+        .set(bearer(vet.accessToken))
+        .send({ kind: 'INQUIRY', message: 'سؤال آخر' }),
+      await request(app)
+        .put(syn(`/${s.id}/pin`))
+        .set(bearer(other.accessToken))
+        .send({ pinned: true }),
+    ]) {
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('SYNDICATE_SECTION_DISABLED');
+    }
+    // Home's pinned block is simply empty (not an error).
+    const pinned = await request(app).get(syn('/pinned')).set(bearer(vet.accessToken));
+    expect(pinned.status).toBe(200);
+    expect(pinned.body.data).toEqual([]);
+
+    // Existing data is untouched and still readable by its owners.
+    const mine = await request(app)
+      .get(syn(`/${s.id}/registration`))
+      .set(bearer(vet.accessToken));
+    expect(mine.status).toBe(200);
+    const mySubs = await request(app).get(syn('/submissions/mine')).set(bearer(vet.accessToken));
+    expect(mySubs.status).toBe(200);
+    expect(mySubs.body.data).toHaveLength(1);
+    const db = getTestDb();
+    expect(await db('organizations').where({ id: s.id, status: 'ACTIVE' }).first()).toBeTruthy();
+
+    // The platform admin keeps full access while it is off.
+    expect((await request(app).get(syn('/')).set(bearer(admin.accessToken))).status).toBe(200);
+
+    // Re-enabled: everything is back exactly as it was (the old pin included).
+    await setSyndicate(admin.accessToken, true);
+    const list = await request(app).get(syn('/')).set(bearer(vet.accessToken));
+    expect(list.status).toBe(200);
+    expect((list.body.data as { id: string }[]).map((x) => x.id)).toContain(s.id);
+    const back = await request(app).get(syn('/pinned')).set(bearer(vet.accessToken));
+    expect((back.body.data as { id: string }[]).map((x) => x.id)).toEqual([s.id]);
+  });
+
+  it('other sections are unaffected by the switch', async () => {
+    const admin = await registerAdmin(app);
+    const vet = await registerApprovedVet(app);
+    await setSyndicate(admin.accessToken, false);
+    const sections = await request(app).get(`${API}/home-sections`).set(bearer(vet.accessToken));
+    expect(sections.status).toBe(200);
+    expect((sections.body.data as unknown[]).length).toBe(7);
+    expect(
+      (await request(app).get(`${API}/vet-jobs/offers`).set(bearer(vet.accessToken))).status,
+    ).toBe(200);
+  });
+});
