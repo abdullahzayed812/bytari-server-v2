@@ -170,6 +170,12 @@ const paths: Obj = {
         { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
         { name: 'read', in: 'query', schema: { type: 'string', enum: ['true', 'false'] } },
         { name: 'type', in: 'query', schema: { type: 'string', enum: typeEnum } },
+        {
+          name: 'relationId',
+          in: 'query',
+          description: "Only one client relationship's alerts (data.relationId)",
+          schema: { type: 'string', format: 'uuid' },
+        },
       ],
       responses: {
         '200': ok('Paginated notifications', listOf('#/components/schemas/Notification')),
@@ -194,8 +200,20 @@ const paths: Obj = {
   '/notifications/read-all': {
     post: {
       tags: [TAG],
-      summary: 'Mark every notification read',
+      summary: 'Mark every notification read (optionally one client relationship only)',
       security: bearer,
+      requestBody: {
+        required: false,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { relationId: { type: 'string', format: 'uuid' } },
+            },
+          },
+        },
+      },
       responses: {
         '200': ok(
           'Count updated',

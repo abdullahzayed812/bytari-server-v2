@@ -122,7 +122,7 @@ export function createOrganizationPostRouter(c: Container): Router {
     ...manage,
     asyncHandler(ctrl.remove),
   );
-  // "إدارة التعليقات": the clinic reads and deletes comments on its own posts.
+  // "إدارة التعليقات": the clinic reads, deletes and replies to comments on its own posts.
   r.get(
     `${base}/:postId/comments`,
     c.authenticate,
@@ -136,6 +136,15 @@ export function createOrganizationPostRouter(c: Container): Router {
     validate({ params: commentParamsSchema }),
     ...manage,
     asyncHandler(ctrl.moderateComment),
+  );
+  // "الرد" — the clinic answers a comment under its own name. The clinic is
+  // the URL organization (authorized above); the body carries text only.
+  r.post(
+    `${base}/:postId/comments/:commentId/replies`,
+    c.authenticate,
+    validate({ params: commentParamsSchema, body: createCommentBodySchema }),
+    ...manage,
+    asyncHandler(ctrl.replyAsOrganization),
   );
 
   r.get(

@@ -546,9 +546,84 @@ export class OrganizationPostService {
       p.page,
       p.pageSize,
     );
+    const replies = await this.repo.listReplies(items.map((c) => c.id));
+    // The clinic's public identity, resolved once (only if it has replied here).
+    const clinic = replies.some((r) => r.author_organization_id)
+      ? await this.author(organizationId)
+      : null;
     return {
-      items: await Promise.all(items.map((c) => this.commentDTO(c, p.viewerUserId))),
+      items: await Promise.all(
+        items.map(async (c) => ({
+          ...(await this.commentDTO(c, p.viewerUserId, clinic)),
+          replies: await Promise.all(
+            replies
+              .filter((r) => r.parent_comment_id === c.id)
+              .map((r) => this.commentDTO(r, p.viewerUserId, clinic)),
+          ),
+        })),
+      ),
       total,
+    };
+  }
+
+  /**
+   * "الرد" from the clinic dashboard: a reply to a top-level comment on the
+   * clinic's own post, published under the CLINIC's name and logo. The route
+   * has already authorized `organization.post.manage` on the URL organization;
+   * that organization — never anything in the request body — becomes the
+   * reply's author, and the post and comment are looked up inside it, so a
+   * member cannot reply for another clinic or on another clinic's post. The
+   * member who wrote it stays on the row (`user_id`) and in the audit.
+   */
+  async replyAsOrganization(
+    organizationId: string,
+    postId: string,
+    commentId: string,
+    body: string,
+    actor: PostActor,
+  ): Promise<PostCommentDTO> {
+    const text = body.trim();
+    if (!text) throw new BadRequestError('A reply cannot be empty');
+    const userId = actor.principal.userId;
+    const { reply, parent } = await this.db.transaction(async (tx) => {
+      const post = await this.repo.find(organizationId, postId, tx);
+      const parentRow = post
+        ? await this.repo.lockComment(organizationId, postId, commentId, tx)
+        : null;
+      if (!post || !parentRow) throw new NotFoundError('Comment not found');
+      if (parentRow.parent_comment_id) {
+        throw new ConflictError('Only a comment can be replied to, not a reply', {
+          code: ErrorCode.ORGANIZATION_POST_COMMENT_NOT_REPLYABLE,
+        });
+      }
+      const row = await this.repo.insertComment(organizationId, postId, userId, text, tx, {
+        parentCommentId: parentRow.id,
+        asOrganization: true,
+      });
+      await this.record(tx, OrganizationPostAuditAction.COMMENT_REPLIED, post, actor, {
+        postId,
+        commentId: parentRow.id,
+        replyId: row.id,
+        commentAuthorUserId: parentRow.user_id,
+      });
+      return { reply: row, parent: parentRow };
+    });
+    // After the commit; ids only (never the text).
+    this.events.publish(OrganizationPostEvent.COMMENT_REPLIED, {
+      organizationId,
+      postId,
+      commentId: parent.id,
+      replyId: reply.id,
+      commentAuthorUserId: parent.author_organization_id ? null : parent.user_id,
+      actorUserId: userId,
+    });
+    const full = await this.repo.findCommentWithAuthor(reply.id);
+    return {
+      ...(await this.commentDTO(
+        full ?? { ...reply, first_name: null, last_name: null, avatar_key: null },
+        userId,
+        await this.author(organizationId),
+      )),
     };
   }
 
@@ -599,16 +674,28 @@ export class OrganizationPostService {
         ? await this.repo.lockComment(organizationId, postId, commentId, tx)
         : null;
       if (!post || !comment) throw new NotFoundError('Comment not found');
-      // Someone else's comment on the public route looks like a missing one.
-      if (by === 'AUTHOR' && comment.user_id !== actor.principal.userId) {
+      // Someone else's comment on the public route looks like a missing one —
+      // and so does a clinic reply: it belongs to the clinic (removed from the
+      // dashboard), not to the member who typed it.
+      if (
+        by === 'AUTHOR' &&
+        (comment.user_id !== actor.principal.userId || comment.author_organization_id)
+      ) {
         throw new NotFoundError('Comment not found');
       }
+      // Replies go with their comment (FK CASCADE); the audit counts them.
+      const replyCount = comment.parent_comment_id
+        ? 0
+        : await this.repo.countReplies(comment.id, tx);
       await this.repo.deleteComment(comment.id, tx);
       await this.record(tx, OrganizationPostAuditAction.COMMENT_DELETED, post, actor, {
         postId,
         commentId,
         commentAuthorUserId: comment.user_id,
         deletedBy: by,
+        ...(comment.parent_comment_id ? { parentCommentId: comment.parent_comment_id } : {}),
+        ...(comment.author_organization_id ? { organizationReply: true } : {}),
+        ...(replyCount > 0 ? { replyCount } : {}),
       });
     });
   }
@@ -616,7 +703,27 @@ export class OrganizationPostService {
   private async commentDTO(
     c: PostCommentWithAuthor,
     viewerUserId: string,
+    clinic: PostAuthorDTO | null = null,
   ): Promise<PostCommentDTO> {
+    if (c.author_organization_id) {
+      // A clinic reply: shown as the clinic, never as the member who wrote it.
+      const org = clinic ?? (await this.author(c.author_organization_id));
+      return {
+        id: c.id,
+        postId: c.post_id,
+        parentId: c.parent_comment_id,
+        authorKind: 'ORGANIZATION',
+        author: {
+          userId: null,
+          organizationId: org.organizationId,
+          name: org.name,
+          avatarUrl: org.logoUrl,
+        },
+        body: c.body,
+        createdAt: c.created_at.toISOString(),
+        mine: false,
+      };
+    }
     const name = [c.first_name, c.last_name].filter(Boolean).join(' ').trim();
     let avatarUrl: string | null = null;
     if (c.avatar_key) {
@@ -634,7 +741,9 @@ export class OrganizationPostService {
     return {
       id: c.id,
       postId: c.post_id,
-      author: { userId: c.user_id, name, avatarUrl },
+      parentId: c.parent_comment_id,
+      authorKind: 'USER',
+      author: { userId: c.user_id, organizationId: null, name, avatarUrl },
       body: c.body,
       createdAt: c.created_at.toISOString(),
       mine: c.user_id === viewerUserId,

@@ -66,6 +66,7 @@ export class NotificationRepository {
       if (filter.read === true) qb.whereNotNull('read_at');
       if (filter.read === false) qb.whereNull('read_at');
       if (filter.type) qb.where('type', filter.type);
+      if (filter.relationId) qb.whereRaw("data->>'relationId' = ?", [filter.relationId]);
       return qb;
     };
 
@@ -228,10 +229,13 @@ export class NotificationRepository {
   }
 
   /** Mark every unread notification read. Returns how many rows changed. */
-  async markAllRead(userId: string, trx: Knex.Transaction): Promise<number> {
-    return trx(T)
-      .where({ recipient_user_id: userId })
-      .whereNull('read_at')
-      .update({ read_at: trx.fn.now(), updated_at: trx.fn.now() });
+  async markAllRead(
+    userId: string,
+    trx: Knex.Transaction,
+    filter: { relationId?: string } = {},
+  ): Promise<number> {
+    const q = trx(T).where({ recipient_user_id: userId }).whereNull('read_at');
+    if (filter.relationId) q.whereRaw("data->>'relationId' = ?", [filter.relationId]);
+    return q.update({ read_at: trx.fn.now(), updated_at: trx.fn.now() });
   }
 }

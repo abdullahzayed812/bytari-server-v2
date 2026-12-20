@@ -77,19 +77,40 @@ export interface PostCommentRow {
   post_id: string;
   organization_id: string;
   user_id: string;
+  /** NULL = a top-level comment; set = a reply to that comment. */
+  parent_comment_id: string | null;
+  /** Set only on a reply written on behalf of the clinic (= organization_id). */
+  author_organization_id: string | null;
   body: string;
   created_at: Date;
   updated_at: Date;
 }
 
+/** USER = a person's comment or reply; ORGANIZATION = the clinic's reply. */
+export type CommentAuthorKind = 'USER' | 'ORGANIZATION';
+
 export interface PostCommentDTO {
   id: string;
   postId: string;
-  author: { userId: string; name: string; avatarUrl: string | null };
+  /** NULL on a top-level comment. */
+  parentId: string | null;
+  authorKind: CommentAuthorKind;
+  /**
+   * Who it is shown as. A clinic reply carries the clinic's public identity
+   * (`organizationId`, its name and logo) — never the member who typed it.
+   */
+  author: {
+    userId: string | null;
+    organizationId: string | null;
+    name: string;
+    avatarUrl: string | null;
+  };
   body: string;
   createdAt: string;
-  /** The caller wrote it (the public view offers "delete" on these). */
+  /** The caller wrote it as themselves (the public view offers "delete"); never a clinic reply. */
   mine: boolean;
+  /** Top-level comments only: their replies, oldest first. */
+  replies?: PostCommentDTO[];
 }
 
 export interface PostEngagement {

@@ -359,6 +359,8 @@ export const ErrorCode = {
   ORGANIZATION_POST_MEDIA_INVALID: 'ORGANIZATION_POST_MEDIA_INVALID',
   /** Only a published post can be pinned. */
   ORGANIZATION_POST_NOT_PUBLISHED: 'ORGANIZATION_POST_NOT_PUBLISHED',
+  /** Only a top-level comment can be replied to (one level of replies). */
+  ORGANIZATION_POST_COMMENT_NOT_REPLYABLE: 'ORGANIZATION_POST_COMMENT_NOT_REPLYABLE',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

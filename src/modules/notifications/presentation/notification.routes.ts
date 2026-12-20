@@ -10,6 +10,7 @@ import {
   adminBroadcastImageUploadUrlBodySchema,
   deviceIdParamSchema,
   listNotificationsQuerySchema,
+  markAllReadBodySchema,
   notificationIdParamSchema,
   petAnimalIdParamSchema,
   petSectionSeenBodySchema,
@@ -55,7 +56,7 @@ export function createNotificationRouter(c: Container): Router {
   // notifications
   r.get('/', validate({ query: listNotificationsQuerySchema }), asyncHandler(ctrl.list));
   r.get('/unread-count', asyncHandler(ctrl.unreadCount));
-  r.post('/read-all', asyncHandler(ctrl.markAllRead));
+  r.post('/read-all', validate({ body: markAllReadBodySchema }), asyncHandler(ctrl.markAllRead));
   // Pet Details per-section "new" badges (the caller's own notifications only)
   r.get(
     '/pets/:animalId/unseen',

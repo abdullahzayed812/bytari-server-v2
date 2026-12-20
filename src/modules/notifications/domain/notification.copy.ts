@@ -302,6 +302,10 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
     title: 'تعليق جديد على منشور',
     body: 'علّق أحد المستخدمين على منشور العيادة.',
   },
+  ORGANIZATION_POST_COMMENT_REPLIED: {
+    title: 'ردّت العيادة على تعليقك',
+    body: 'ردّت العيادة على تعليقك على منشورها.',
+  },
   OFFICE_LINK_REQUESTED: {
     title: 'تمت إضافتك إلى مكتب بيطري',
     body: 'ربط مكتب بيطري ملفك لديه بحسابك. يمكنك متابعته من "مكاتبي البيطرية".',

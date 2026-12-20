@@ -186,6 +186,9 @@ export type ItemsQuery = z.infer<typeof itemsQuerySchema>;
 
 export const sellableQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
+  // Paged so the sale picker can scroll through every sellable item (page 1
+  // with the default size is what older clients, which send no page, get).
+  page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(30),
 });
 export type SellableQuery = z.infer<typeof sellableQuerySchema>;
@@ -239,6 +242,18 @@ export const receiptsQuerySchema = paginationQuerySchema.extend({
   to: dateOnlySchema().optional(),
 });
 export type ReceiptsQuery = z.infer<typeof receiptsQuerySchema>;
+
+/** `GET /me/client-sales/:relationId/items` — the client's materials, by sale date. */
+export const viewerItemsQuerySchema = paginationQuerySchema
+  .extend({
+    from: dateOnlySchema().optional(),
+    to: dateOnlySchema().optional(),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, {
+    message: '`from` must not be after `to`',
+    path: ['from'],
+  });
+export type ViewerItemsQuery = z.infer<typeof viewerItemsQuerySchema>;
 
 export const createReturnBodySchema = z
   .object({

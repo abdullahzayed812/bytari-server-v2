@@ -13,6 +13,8 @@ interface ReadPayload {
   notificationId?: string;
   recipientUserId: string;
   all?: boolean;
+  /** Only one client relationship's alerts were marked read. */
+  relationId?: string;
 }
 
 /**
@@ -38,7 +40,9 @@ export function createNotificationRealtime(): NotificationRealtimeWiring {
           type: 'notification.read',
           data: event.payload.all
             ? { all: true }
-            : { notificationId: event.payload.notificationId },
+            : event.payload.relationId
+              ? { relationId: event.payload.relationId }
+              : { notificationId: event.payload.notificationId },
         },
       }));
     },

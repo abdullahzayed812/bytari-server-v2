@@ -312,6 +312,9 @@ export interface ClientItemDTO {
   unitCost: string | null;
 }
 
+/** A material bought, as the client sees it ("المواد") — never the seller's cost. */
+export type ViewerItemDTO = Omit<ClientItemDTO, 'unitCost'>;
+
 /** A receipt as the client (breeder / field owner / office customer) sees it. */
 /** The seller's receipt template (slice C "إعدادات الوصل"); `logoUrl` null → the org logo. */
 export interface ReceiptThemeDTO {

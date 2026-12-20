@@ -223,28 +223,32 @@ export class InventoryService {
     organizationId: string,
     principal: AuthPrincipal,
     search: string | undefined,
+    page: number,
     pageSize: number,
-  ): Promise<Array<ItemDTO & { batches: BatchDTO[] }>> {
+  ): Promise<{ items: Array<ItemDTO & { batches: BatchDTO[] }>; total: number }> {
     const caps = await this.caps(principal, organizationId);
     const today = businessToday();
-    const { items } = await this.repo.listItems(organizationId, {
+    const { items, total } = await this.repo.listItems(organizationId, {
       search,
       status: 'sellable',
       today,
       soon: addDays(today, EXPIRY_SOON_DAYS),
-      page: 1,
+      page,
       pageSize,
     });
     const batches = await this.repo.listSellableBatches(
       items.map((i) => i.id),
       today,
     );
-    return Promise.all(
-      items.map(async (i) => ({
-        ...(await this.toItemDTO(i, caps, today)),
-        batches: batches.filter((b) => b.item_id === i.id).map((b) => this.toBatchDTO(b, today)),
-      })),
-    );
+    return {
+      items: await Promise.all(
+        items.map(async (i) => ({
+          ...(await this.toItemDTO(i, caps, today)),
+          batches: batches.filter((b) => b.item_id === i.id).map((b) => this.toBatchDTO(b, today)),
+        })),
+      ),
+      total,
+    };
   }
 
   // =====================================================================

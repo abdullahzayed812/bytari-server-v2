@@ -188,6 +188,12 @@ export interface ListNotificationsFilter {
   pageSize: number;
   read?: boolean;
   type?: NotificationType;
+  /**
+   * Only notifications about one client relationship (`data.relationId`) —
+   * the breeder / customer viewer's per-clinic "التنبيهات". Always combined
+   * with the recipient, so it never reaches anyone else's rows.
+   */
+  relationId?: string;
 }
 
 /** A resolved notification target produced by {@link NotificationPolicy}. */

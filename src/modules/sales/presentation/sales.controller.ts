@@ -19,6 +19,7 @@ import type {
   ReceiptsQuery,
   ReturnsQuery,
   SellableQuery,
+  ViewerItemsQuery,
   UpdateItemBody,
 } from './sales.schemas.js';
 
@@ -144,10 +145,14 @@ export class SalesController {
   sellable = async (req: Request, res: Response): Promise<void> => {
     const { organizationId } = validatedParams<OrgParams>(req);
     const q = validatedQuery<SellableQuery>(req);
-    sendSuccess(
-      res,
-      await this.inventory.sellable(organizationId, requireAuth(req), q.search, q.pageSize),
+    const { items, total } = await this.inventory.sellable(
+      organizationId,
+      requireAuth(req),
+      q.search,
+      q.page,
+      q.pageSize,
     );
+    sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
   };
 
   // --- receipts -----------------------------------------------------------
@@ -234,5 +239,12 @@ export class SalesController {
       q.pageSize,
     );
     sendSuccess(res, items, StatusCodes.OK, { ...pageMeta(q.page, q.pageSize, total), paper });
+  };
+
+  viewerItems = async (req: Request, res: Response): Promise<void> => {
+    const { relationId } = validatedParams<ViewerParams>(req);
+    const q = validatedQuery<ViewerItemsQuery>(req);
+    const { items, total } = await this.sales.viewerItems(requireAuth(req).userId, relationId, q);
+    sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
   };
 }

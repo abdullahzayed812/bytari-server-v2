@@ -21,7 +21,15 @@ export const listNotificationsQuerySchema = paginationQuerySchema.extend({
     .transform((v) => v === 'true')
     .optional(),
   type: z.enum(NOTIFICATION_TYPES).optional(),
+  relationId: z.string().uuid().optional(),
 });
+
+/** `POST /notifications/read-all` — optionally only one client relationship's alerts. */
+export const markAllReadBodySchema = z
+  .object({ relationId: z.string().uuid().optional() })
+  .strict()
+  .default({});
+export type MarkAllReadBody = z.infer<typeof markAllReadBodySchema>;
 
 /** `userId` is NEVER accepted — device ownership is always `req.auth`. */
 export const registerDeviceBodySchema = z

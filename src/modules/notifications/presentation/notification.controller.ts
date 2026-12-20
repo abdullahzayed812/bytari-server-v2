@@ -10,6 +10,7 @@ import type {
   AdminNotificationBody,
   AdminBroadcastImageUploadUrlBody,
   ListNotificationsQuery,
+  MarkAllReadBody,
   PetSectionSeenBody,
   RegisterDeviceBody,
   SyndicateRepliesSeenBody,
@@ -33,6 +34,7 @@ export class NotificationController {
       pageSize: q.pageSize,
       read: q.read,
       type: q.type,
+      relationId: q.relationId,
     });
     sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
   };
@@ -80,7 +82,8 @@ export class NotificationController {
 
   markAllRead = async (req: Request, res: Response): Promise<void> => {
     const { userId } = requireAuth(req);
-    sendSuccess(res, await this.service.markAllRead(userId));
+    const body = validatedBody<MarkAllReadBody>(req);
+    sendSuccess(res, await this.service.markAllRead(userId, { relationId: body?.relationId }));
   };
 
   // --- preferences --------------------------------------------

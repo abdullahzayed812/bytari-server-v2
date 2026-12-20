@@ -105,7 +105,7 @@ const paths: Obj = {
     patch: {
       tags: T,
       summary:
-        'Show / hide a Sections-page section (audited old → new) — home_section.manage. Off closes syndicate browse / pin / register / new submissions (403 SYNDICATE_SECTION_DISABLED) for non-admins; no data is deleted.',
+        "Show / hide a section card in the Sections page only (audited old → new) — home_section.manage. Presentation only: the Veterinary Syndicate stays reachable from the doctors' home page, and browse / pin / registration / requests keep working in both states; no data is deleted.",
       security: bearer,
       requestBody: {
         required: true,

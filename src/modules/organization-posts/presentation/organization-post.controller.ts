@@ -139,6 +139,23 @@ export class OrganizationPostController {
     );
   };
 
+  /** The clinic replies to a comment under its own name (management route). */
+  replyAsOrganization = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, postId, commentId } = validatedParams<CommentParams>(req);
+    const { body } = validatedBody<CreateCommentBody>(req);
+    sendSuccess(
+      res,
+      await this.posts.replyAsOrganization(
+        organizationId,
+        postId,
+        commentId,
+        body,
+        this.actor(req),
+      ),
+      StatusCodes.CREATED,
+    );
+  };
+
   private removeComment =
     (by: 'AUTHOR' | 'CLINIC') =>
     async (req: Request, res: Response): Promise<void> => {

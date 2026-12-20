@@ -258,17 +258,19 @@ export class OrganizationPostRepository {
     await this.db(LIKES).where({ post_id: postId, user_id: userId }).delete();
   }
 
-  /** Oldest first (a conversation reads top-down). */
+  /** Top-level comments, oldest first (a conversation reads top-down). */
   async listComments(
     organizationId: string,
     postId: string,
     page: number,
     pageSize: number,
   ): Promise<{ items: PostCommentWithAuthor[]; total: number }> {
-    const q = this.db(`${COMMENTS} as c`).where({
-      'c.organization_id': organizationId,
-      'c.post_id': postId,
-    });
+    const q = this.db(`${COMMENTS} as c`)
+      .where({
+        'c.organization_id': organizationId,
+        'c.post_id': postId,
+      })
+      .whereNull('c.parent_comment_id');
     const countRows = (await q.clone().count<{ count: string }[]>('* as count')) as Array<{
       count: string;
     }>;
@@ -284,17 +286,47 @@ export class OrganizationPostRepository {
     return { items, total: Number(countRows[0]?.count ?? 0) };
   }
 
+  /** Every reply to the given comments, oldest first. */
+  async listReplies(parentIds: string[]): Promise<PostCommentWithAuthor[]> {
+    if (parentIds.length === 0) return [];
+    return (await this.db(`${COMMENTS} as c`)
+      .leftJoin('users as u', 'u.id', 'c.user_id')
+      .whereIn('c.parent_comment_id', parentIds)
+      .select('c.*', 'u.first_name', 'u.last_name', 'u.avatar_key')
+      .orderBy([
+        { column: 'c.created_at', order: 'asc' },
+        { column: 'c.id', order: 'asc' },
+      ])) as PostCommentWithAuthor[];
+  }
+
   async insertComment(
     organizationId: string,
     postId: string,
     userId: string,
     body: string,
     trx: Knex.Transaction,
+    reply: { parentCommentId: string; asOrganization: boolean } | null = null,
   ): Promise<PostCommentRow> {
     const [row] = (await trx(COMMENTS)
-      .insert({ organization_id: organizationId, post_id: postId, user_id: userId, body })
+      .insert({
+        organization_id: organizationId,
+        post_id: postId,
+        user_id: userId,
+        body,
+        parent_comment_id: reply?.parentCommentId ?? null,
+        author_organization_id: reply?.asOrganization ? organizationId : null,
+      })
       .returning('*')) as PostCommentRow[];
     return row!;
+  }
+
+  /** Number of replies under a comment (audit of a moderation delete). */
+  async countReplies(commentId: string, trx: Knex.Transaction): Promise<number> {
+    const row = (await trx(COMMENTS)
+      .where({ parent_comment_id: commentId })
+      .count<{ count: string }>({ count: '*' })
+      .first()) as { count: string } | undefined;
+    return Number(row?.count ?? 0);
   }
 
   async findCommentWithAuthor(commentId: string): Promise<PostCommentWithAuthor | null> {

@@ -214,6 +214,18 @@ export class NotificationPolicy {
 
       // A comment on a clinic post → the clinic owner (never the commenter).
       // Ids only — the comment text stays out of the push.
+      // The clinic replied to a comment → that comment's author (never the
+      // member who replied). Ids only — the reply text stays out of the push.
+      case 'organization.post.comment.replied':
+        if (!p.commentAuthorUserId || str(p.commentAuthorUserId) === str(p.actorUserId)) return [];
+        return this.toUser('ORGANIZATION_POST_COMMENT_REPLIED', str(p.commentAuthorUserId), {
+          organizationId: str(p.organizationId),
+          postId: str(p.postId),
+          entityType: 'ORGANIZATION_POST',
+          entityId: str(p.postId),
+          key: `${event.name}:${str(p.replyId)}`,
+        });
+
       case 'organization.post.commented':
         if (!p.ownerUserId || str(p.ownerUserId) === str(p.actorUserId)) return [];
         return this.toUser('ORGANIZATION_POST_COMMENTED', str(p.ownerUserId), {

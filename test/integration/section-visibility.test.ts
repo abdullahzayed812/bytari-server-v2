@@ -113,7 +113,7 @@ describe('Sections-page visibility — Veterinary Syndicate switch', () => {
     );
   });
 
-  it('disabled closes the syndicate front door for non-admins without deleting data; re-enabling restores it', async () => {
+  it("affects the Sections page only: off, every syndicate workflow and the doctors' home pinned block keep working", async () => {
     const admin = await registerAdmin(app);
     const vet = await registerApprovedVet(app);
     const other = await registerApprovedVet(app);
@@ -127,11 +127,14 @@ describe('Sections-page visibility — Veterinary Syndicate switch', () => {
           .set(bearer(vet.accessToken))
       ).status,
     ).toBe(201);
-    const sub = await request(app)
-      .post(syn(`/${s.id}/submissions`))
-      .set(bearer(vet.accessToken))
-      .send({ kind: 'INQUIRY', message: 'سؤال' });
-    expect(sub.status).toBe(201);
+    expect(
+      (
+        await request(app)
+          .post(syn(`/${s.id}/submissions`))
+          .set(bearer(vet.accessToken))
+          .send({ kind: 'INQUIRY', message: 'سؤال' })
+      ).status,
+    ).toBe(201);
     expect(
       (
         await request(app)
@@ -142,52 +145,63 @@ describe('Sections-page visibility — Veterinary Syndicate switch', () => {
     ).toBe(200);
 
     await setSyndicate(admin.accessToken, false);
+    // The flag the Sections page reads is off …
+    expect((await publicView(vet.accessToken)).body.data.veterinarySyndicateSectionEnabled).toBe(
+      false,
+    );
 
-    // Browse / branches / join / new requests / pin: closed (403 with a stable code).
-    for (const res of [
-      await request(app).get(syn('/')).set(bearer(vet.accessToken)),
-      await request(app)
-        .get(syn(`/${s.id}/branches`))
-        .set(bearer(vet.accessToken)),
-      await request(app)
-        .post(syn(`/${s.id}/registration`))
-        .set(bearer(other.accessToken)),
-      await request(app)
-        .post(syn(`/${s.id}/submissions`))
-        .set(bearer(vet.accessToken))
-        .send({ kind: 'INQUIRY', message: 'سؤال آخر' }),
-      await request(app)
-        .put(syn(`/${s.id}/pin`))
-        .set(bearer(other.accessToken))
-        .send({ pinned: true }),
-    ]) {
-      expect(res.status).toBe(403);
-      expect(res.body.error.code).toBe('SYNDICATE_SECTION_DISABLED');
-    }
-    // Home's pinned block is simply empty (not an error).
-    const pinned = await request(app).get(syn('/pinned')).set(bearer(vet.accessToken));
-    expect(pinned.status).toBe(200);
-    expect(pinned.body.data).toEqual([]);
-
-    // Existing data is untouched and still readable by its owners.
-    const mine = await request(app)
-      .get(syn(`/${s.id}/registration`))
-      .set(bearer(vet.accessToken));
-    expect(mine.status).toBe(200);
-    const mySubs = await request(app).get(syn('/submissions/mine')).set(bearer(vet.accessToken));
-    expect(mySubs.status).toBe(200);
-    expect(mySubs.body.data).toHaveLength(1);
-    const db = getTestDb();
-    expect(await db('organizations').where({ id: s.id, status: 'ACTIVE' }).first()).toBeTruthy();
-
-    // The platform admin keeps full access while it is off.
-    expect((await request(app).get(syn('/')).set(bearer(admin.accessToken))).status).toBe(200);
-
-    // Re-enabled: everything is back exactly as it was (the old pin included).
-    await setSyndicate(admin.accessToken, true);
+    // … and nothing else changes for a non-admin doctor: browse, branches,
+    // registration, new requests and pinning all still work.
     const list = await request(app).get(syn('/')).set(bearer(vet.accessToken));
     expect(list.status).toBe(200);
     expect((list.body.data as { id: string }[]).map((x) => x.id)).toContain(s.id);
+    expect(
+      (
+        await request(app)
+          .get(syn(`/${s.id}/branches`))
+          .set(bearer(vet.accessToken))
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(syn(`/${s.id}/registration`))
+          .set(bearer(other.accessToken))
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request(app)
+          .post(syn(`/${s.id}/submissions`))
+          .set(bearer(vet.accessToken))
+          .send({ kind: 'INQUIRY', message: 'سؤال آخر' })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request(app)
+          .put(syn(`/${s.id}/pin`))
+          .set(bearer(other.accessToken))
+          .send({ pinned: true })
+      ).status,
+    ).toBe(200);
+
+    // The doctors' home page pinned block is unaffected.
+    const pinned = await request(app).get(syn('/pinned')).set(bearer(vet.accessToken));
+    expect(pinned.status).toBe(200);
+    expect((pinned.body.data as { id: string }[]).map((x) => x.id)).toEqual([s.id]);
+
+    // Nothing was deleted.
+    const db = getTestDb();
+    expect(await db('organizations').where({ id: s.id, status: 'ACTIVE' }).first()).toBeTruthy();
+    const mySubs = await request(app).get(syn('/submissions/mine')).set(bearer(vet.accessToken));
+    expect(mySubs.body.data).toHaveLength(2);
+
+    // Re-enabled: the flag is back on; the data is the same.
+    await setSyndicate(admin.accessToken, true);
+    expect((await publicView(vet.accessToken)).body.data.veterinarySyndicateSectionEnabled).toBe(
+      true,
+    );
     const back = await request(app).get(syn('/pinned')).set(bearer(vet.accessToken));
     expect((back.body.data as { id: string }[]).map((x) => x.id)).toEqual([s.id]);
   });

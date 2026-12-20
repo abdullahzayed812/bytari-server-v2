@@ -640,6 +640,12 @@ export class SalesRepository {
     clientId: string,
     page: number,
     pageSize: number,
+    /**
+     * Viewer filters: `since` = the relationship's shared-history cutoff
+     * (receipts created before a re-link stay hidden); `from` / `to` = sale-date
+     * range (YYYY-MM-DD, inclusive).
+     */
+    filter: { since?: Date | null; from?: string; to?: string } = {},
   ): Promise<{
     items: Array<ReceiptLineRow & { receipt_no: number; sale_date: string }>;
     total: number;
@@ -649,6 +655,9 @@ export class SalesRepository {
       'r.client_id': clientId,
       'l.is_manual': false,
     });
+    if (filter.since) q.where('r.created_at', '>=', filter.since);
+    if (filter.from) q.where('r.sale_date', '>=', filter.from);
+    if (filter.to) q.where('r.sale_date', '<=', filter.to);
     const countRow = (await q.clone().count<{ count: string }[]>('* as count')) as Array<{
       count: string;
     }>;

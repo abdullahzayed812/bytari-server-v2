@@ -249,6 +249,219 @@ describe('inventory items', () => {
   });
 });
 
+describe('sale picker — sellable items are paged (office + clinic)', () => {
+  it('pages through every sellable item with a stable order; old clients still get page 1', async () => {
+    const s = await setup();
+    const o = s.officeOwner.accessToken;
+    for (const n of ['E', 'C', 'A', 'D', 'B']) {
+      await createItem(o, s.office.id, { name: `Item ${n}`, itemType: 'VET_DRUG' });
+    }
+    // Out of stock → never offered.
+    await createItem(o, s.office.id, {
+      name: 'Item Z',
+      itemType: 'VET_DRUG',
+      batch: { batchNo: 'Z', expiryDate: '2099-01-01', quantity: 0 },
+    });
+    const seen: string[] = [];
+    for (const page of [1, 2, 3]) {
+      const res = await request(app)
+        .get(`${sales(s.office.id)}/sellable-items`)
+        .query({ page, pageSize: 2 })
+        .set(bearer(o));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.meta).toMatchObject({ page, pageSize: 2, total: 5, totalPages: 3 });
+      seen.push(...(res.body.data as Array<{ name: string }>).map((i) => i.name));
+    }
+    expect(seen).toEqual(['Item A', 'Item B', 'Item C', 'Item D', 'Item E']);
+
+    // No page sent (older apps): page 1 with the default size, still an array.
+    const legacy = await request(app)
+      .get(`${sales(s.office.id)}/sellable-items`)
+      .set(bearer(o));
+    expect(legacy.status).toBe(200);
+    expect(Array.isArray(legacy.body.data)).toBe(true);
+    expect(legacy.body.data).toHaveLength(5);
+
+    // The clinic picker is the same endpoint; an outsider is refused.
+    const outsider = await request(app)
+      .get(`${sales(s.office.id)}/sellable-items`)
+      .set(bearer(s.outsider.accessToken));
+    expect(outsider.status).toBe(403);
+  });
+});
+
+describe('"بيع" from a client card — the receipt is bound to this organization’s client', () => {
+  it('refuses another organization’s client id (404) and keeps stock; saves against the own client', async () => {
+    const s = await setup();
+    const o = s.owner.accessToken;
+    const bId = await breeder(o, s.clinic.id);
+    // The other clinic has stock of its own …
+    const theirs = await createItem(s.outsider.accessToken, s.otherClinic.id);
+    // … but cannot issue a receipt to this clinic's breeder.
+    const cross = await sell(s.outsider.accessToken, s.otherClinic.id, {
+      clientId: bId,
+      paidAmount: '0',
+      lines: [{ itemId: theirs.id, batchId: theirs.batchId, quantity: 1 }],
+    });
+    expect(cross.status).toBe(404);
+    expect(await batchQty(theirs.batchId)).toBe(10);
+    expect(
+      await getTestDb()('sales_receipts').where({ organization_id: s.otherClinic.id }),
+    ).toHaveLength(0);
+
+    // The clinic itself: saved against that breeder, debt on their account.
+    const mine = await createItem(o, s.clinic.id);
+    const ok = await sell(o, s.clinic.id, {
+      clientId: bId,
+      paidAmount: '0',
+      lines: [{ itemId: mine.id, batchId: mine.batchId, quantity: 2 }],
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(ok.body.data).toMatchObject({ clientId: bId, customerName: 'Abu Ali', total: '10000' });
+  });
+});
+
+describe('client viewer — "المواد" and per-relationship "التنبيهات"', () => {
+  it('lists the customer’s material lines (no cost, date filter, shared-section gate) and scopes alerts to the relationship', async () => {
+    const s = await setup();
+    const oo = s.officeOwner.accessToken;
+    const bu = s.breederUser.accessToken;
+    const cust = await request(app)
+      .post(officeCustomers(s.office.id))
+      .set(bearer(oo))
+      .send({ displayName: 'Ahmad', customerType: 'BREEDER', phone: '07701112222' });
+    const cId = cust.body.data.id as string;
+    await request(app)
+      .post(`${officeCustomers(s.office.id)}/links`)
+      .set(bearer(oo))
+      .send({ userId: s.breederUser.id, clientId: cId });
+    await request(app)
+      .post(`${API}/me/clinic-relations/${cId}/respond`)
+      .set(bearer(bu))
+      .send({ accept: true });
+
+    const drug = await createItem(oo, s.office.id, {
+      name: 'Ivermectin',
+      itemType: 'ANTIPARASITIC',
+    });
+    const first = await sell(oo, s.office.id, {
+      clientId: cId,
+      saleDate: '2026-12-01',
+      paidAmount: '0',
+      lines: [{ itemId: drug.id, batchId: drug.batchId, quantity: 2 }],
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const second = await sell(oo, s.office.id, {
+      clientId: cId,
+      saleDate: '2026-12-10',
+      paidAmount: '5000',
+      lines: [{ itemId: drug.id, batchId: drug.batchId, quantity: 1 }],
+    });
+    expect(second.status).toBe(201);
+
+    const url = `${API}/me/client-sales/${cId}/items`;
+    const all = await request(app).get(url).set(bearer(bu));
+    expect(all.status).toBe(200);
+    expect(all.body.meta).toMatchObject({ total: 2 });
+    expect(all.body.data.map((l: { saleDate: string }) => l.saleDate)).toEqual([
+      '2026-12-10',
+      '2026-12-01',
+    ]);
+    expect(all.body.data[1]).toMatchObject({
+      name: 'Ivermectin',
+      quantity: 2,
+      returnedQuantity: 0,
+      unitPrice: '5000',
+      lineTotal: '10000',
+    });
+    // The seller's cost never reaches the client.
+    expect(all.body.data[0]).not.toHaveProperty('unitCost');
+    expect(JSON.stringify(all.body.data)).not.toContain('3000');
+
+    const ranged = await request(app)
+      .get(url)
+      .query({ from: '2026-12-05', to: '2026-12-31' })
+      .set(bearer(bu));
+    expect(ranged.body.data.map((l: { receiptNo: number }) => l.receiptNo)).toEqual([2]);
+    expect(
+      (await request(app).get(url).query({ from: '2026-12-31', to: '2026-12-01' }).set(bearer(bu)))
+        .status,
+    ).toBe(422);
+
+    // Someone else — or the office itself through the viewer route — gets nothing.
+    expect((await request(app).get(url).set(bearer(s.staff.accessToken))).status).toBe(404);
+    expect((await request(app).get(url).set(bearer(oo))).status).toBe(404);
+
+    // The office stops sharing "المواد" → the viewer route closes.
+    const sections = (
+      await request(app)
+        .get(`${officeCustomers(s.office.id)}/${cId}`)
+        .set(bearer(oo))
+    ).body.data.sections as Array<{ key: string; shared: boolean }>;
+    const put = await request(app)
+      .put(`${officeCustomers(s.office.id)}/sections`)
+      .set(bearer(oo))
+      .send({
+        clientId: cId,
+        scope: 'one',
+        sections: sections.map((x) => (x.key === 'finitems' ? { ...x, shared: false } : x)),
+      });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    expect((await request(app).get(url).set(bearer(bu))).status).toBe(404);
+
+    // Alerts: only this relationship's, and "mark all read" stays inside it.
+    await expect
+      .poll(async () => {
+        const r = await request(app)
+          .get(`${API}/notifications`)
+          .query({ relationId: cId })
+          .set(bearer(bu));
+        return r.body.meta?.total ?? 0;
+      })
+      .toBeGreaterThan(0);
+    await getTestDb()('notifications').insert({
+      recipient_user_id: s.breederUser.id,
+      type: 'CLIENT_ACCOUNT_UPDATED',
+      title: 'other',
+      body: 'other',
+      data: JSON.stringify({ relationId: randomUUID() }),
+    });
+    const mine = await request(app)
+      .get(`${API}/notifications`)
+      .query({ relationId: cId })
+      .set(bearer(bu));
+    expect(mine.status).toBe(200);
+    expect(
+      (mine.body.data as Array<{ data: { relationId?: string } }>).every(
+        (n) => n.data.relationId === cId,
+      ),
+    ).toBe(true);
+    const read = await request(app)
+      .post(`${API}/notifications/read-all`)
+      .set(bearer(bu))
+      .send({ relationId: cId });
+    expect(read.status).toBe(200);
+    expect(read.body.data.updated).toBe(mine.body.meta.total);
+    const unread = await getTestDb()('notifications')
+      .where({ recipient_user_id: s.breederUser.id })
+      .whereNull('read_at');
+    expect(unread).toHaveLength(1);
+    expect(unread[0].title).toBe('other');
+    // Another user's relation id marks nothing of theirs; the body is strict.
+    expect(
+      (
+        await request(app)
+          .post(`${API}/notifications/read-all`)
+          .set(bearer(bu))
+          .send({ relationId: cId, userId: s.staff.id })
+      ).status,
+    ).toBe(422);
+    // A plain read-all (no body) still marks everything.
+    const rest = await request(app).post(`${API}/notifications/read-all`).set(bearer(bu));
+    expect(rest.body.data.updated).toBe(1);
+  });
+});
+
 describe('sales receipts', () => {
   it('a credit vaccine sale to a breeder: stock out, one ledger charge, one dispensing record', async () => {
     const s = await setup();

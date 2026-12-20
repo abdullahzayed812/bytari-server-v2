@@ -357,10 +357,20 @@ export class NotificationService {
     return { updated };
   }
 
-  async markAllRead(userId: string): Promise<{ updated: number }> {
-    const updated = await this.db.transaction((tx) => this.notifications.markAllRead(userId, tx));
+  /** Every unread notification read — or only one client relationship's ("تحديد الكل كمقروء"). */
+  async markAllRead(
+    userId: string,
+    filter: { relationId?: string } = {},
+  ): Promise<{ updated: number }> {
+    const updated = await this.db.transaction((tx) =>
+      this.notifications.markAllRead(userId, tx, filter),
+    );
     if (updated > 0)
-      this.events.publish('notification.read', { recipientUserId: userId, all: true });
+      this.events.publish('notification.read', {
+        recipientUserId: userId,
+        all: !filter.relationId,
+        ...(filter.relationId ? { relationId: filter.relationId } : {}),
+      });
     return { updated };
   }
 

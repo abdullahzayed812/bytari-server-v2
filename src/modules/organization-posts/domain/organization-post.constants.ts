@@ -61,6 +61,8 @@ export const OrganizationPostAuditAction = {
   POST_DELETED: 'ORGANIZATION_POST_DELETED',
   /** A comment removed — by the clinic (moderation) or by its own author. */
   COMMENT_DELETED: 'ORGANIZATION_POST_COMMENT_DELETED',
+  /** The clinic replied to a comment under its own name (the actor is kept here). */
+  COMMENT_REPLIED: 'ORGANIZATION_POST_COMMENT_REPLIED',
 } as const;
 
 export const OrganizationPostAuditEntity = { POST: 'ORGANIZATION_POST' } as const;
@@ -69,4 +71,6 @@ export const OrganizationPostEvent = {
   PUBLISHED: 'organization.post.published',
   /** Someone commented on a clinic post — the clinic owner is told (ids only). */
   COMMENTED: 'organization.post.commented',
+  /** The clinic replied to a comment — the comment's author is told (ids only). */
+  COMMENT_REPLIED: 'organization.post.comment.replied',
 } as const;

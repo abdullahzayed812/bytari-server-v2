@@ -151,6 +151,7 @@ export const NOTIFICATION_TYPES = [
   'CLINIC_FIELD_MANAGE_CHANGED',
   /** → the clinic owner: someone commented on one of the clinic's posts (ids only). */
   'ORGANIZATION_POST_COMMENTED',
+  'ORGANIZATION_POST_COMMENT_REPLIED',
   // Veterinary Office Dashboard V47 — customers ("الزبائن")
   /** An office linked the account to its customer file — immediate, no acceptance. */
   'OFFICE_LINK_REQUESTED',

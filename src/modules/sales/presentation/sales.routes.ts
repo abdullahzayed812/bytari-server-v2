@@ -33,6 +33,7 @@ import {
   returnsQuerySchema,
   sellableQuerySchema,
   updateItemBodySchema,
+  viewerItemsQuerySchema,
   viewerParamsSchema,
 } from './sales.schemas.js';
 
@@ -213,6 +214,13 @@ export function createMySalesRouter(c: Container): Router {
     c.authenticate,
     validate({ params: viewerParamsSchema, query: pageQuerySchema }),
     asyncHandler(ctrl.viewerReceipts),
+  );
+  // "المواد" — the client's material lines in this relationship (section `finitems`).
+  r.get(
+    '/:relationId/items',
+    c.authenticate,
+    validate({ params: viewerParamsSchema, query: viewerItemsQuerySchema }),
+    asyncHandler(ctrl.viewerItems),
   );
   return r;
 }

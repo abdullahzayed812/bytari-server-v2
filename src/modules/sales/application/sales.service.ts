@@ -31,6 +31,7 @@ import type {
   ReturnDTO,
   ReturnLineRow,
   ReturnRow,
+  ViewerItemDTO,
   ViewerReceiptDTO,
 } from '../domain/sales.types.js';
 import type { ReceiptLineInsert, SalesRepository } from '../infrastructure/sales.repository.js';
@@ -739,6 +740,42 @@ export class SalesService {
   // =====================================================================
   // helpers
   // =====================================================================
+
+  /**
+   * "المواد" in the client's own view of one relationship: every material line
+   * of their receipts (newest first, manual lines excluded), with what was
+   * returned. Needs the `finitems` section shared; hides receipts from before
+   * a re-link (`sharedHistoryFrom`) and never exposes the seller's cost.
+   */
+  async viewerItems(
+    userId: string,
+    relationId: string,
+    q: { page: number; pageSize: number; from?: string; to?: string },
+  ): Promise<{ items: ViewerItemDTO[]; total: number }> {
+    const client = await this.viewerClient(userId, relationId, 'finitems');
+    const { items, total } = await this.repo.listClientLines(
+      client.organizationId,
+      client.id,
+      q.page,
+      q.pageSize,
+      { since: client.sharedHistoryFrom, from: q.from, to: q.to },
+    );
+    return {
+      items: items.map((l) => ({
+        receiptId: l.receipt_id,
+        receiptNo: l.receipt_no,
+        saleDate: l.sale_date,
+        lineId: l.id,
+        name: l.name,
+        unit: l.unit,
+        quantity: l.quantity,
+        returnedQuantity: Number(l.returned_quantity ?? 0),
+        unitPrice: str(num(l.unit_price)),
+        lineTotal: str(num(l.line_total)),
+      })),
+      total,
+    };
+  }
 
   private async viewerClient(
     userId: string,
