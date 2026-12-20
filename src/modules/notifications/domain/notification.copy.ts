@@ -112,9 +112,17 @@ export const NOTIFICATION_COPY: Record<NotificationType, { title: string; body: 
     body: 'هناك رسالة جديدة في استشارة.',
   },
   CONSULTATION_CLOSED: { title: 'تم إغلاق الاستشارة', body: 'تم إغلاق استشارتك.' },
+  CONSULTATION_REOPENED: {
+    title: 'أُعيد فتح استشارتك',
+    body: 'أعادت الإدارة فتح استشارتك، ويمكنك الآن متابعة المحادثة وإرسال رسائل جديدة.',
+  },
   INQUIRY_CREATED: { title: 'استفسار جديد', body: 'تم تقديم استفسار جديد.' },
   INQUIRY_MESSAGE_RECEIVED: { title: 'رد جديد على استفسار', body: 'هناك رسالة جديدة في استفسار.' },
   INQUIRY_CLOSED: { title: 'تم إغلاق الاستفسار', body: 'تم إغلاق استفسارك.' },
+  INQUIRY_REOPENED: {
+    title: 'أُعيد فتح استفسارك',
+    body: 'أعادت الإدارة فتح استفسارك، ويمكنك الآن متابعة المحادثة وإرسال رسائل جديدة.',
+  },
   SUPPORT_CREATED: { title: 'رسالة دعم جديدة', body: 'تم إرسال رسالة دعم جديدة.' },
   SUPPORT_MESSAGE_RECEIVED: { title: 'رد جديد من الدعم', body: 'هناك رسالة جديدة في طلب الدعم.' },
   SUPPORT_CLOSED: { title: 'تم إغلاق طلب الدعم', body: 'تم إغلاق طلب الدعم الخاص بك.' },

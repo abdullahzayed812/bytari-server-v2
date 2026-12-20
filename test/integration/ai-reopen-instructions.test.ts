@@ -223,6 +223,66 @@ describe('Reopening AI-closed conversations', () => {
   });
 });
 
+describe('Reopen notifications', () => {
+  const notifTypes = async (userId: string): Promise<string[]> => {
+    await new Promise((r) => setTimeout(r, 150));
+    const rows = await getTestDb()('notifications')
+      .where({ recipient_user_id: userId })
+      .orderBy('created_at', 'asc')
+      .select('type', 'data');
+    return rows.map((r: { type: string }) => r.type);
+  };
+
+  it('the creator is notified on every reopen (deep-link data = thread id) and on every later close', async () => {
+    const admin = await registerAdmin(app);
+    await setAiSettings(app, admin.accessToken, { consultationAiEnabled: true });
+    const owner = await registerUser(app);
+    const id = (await createConsultation(app, owner.accessToken, 'q')).body.data.id as string;
+
+    await reopen(admin.accessToken, 'consultations', id).expect(200);
+    await close(admin.accessToken, 'consultations', id).expect(200);
+    await reopen(admin.accessToken, 'consultations', id).expect(200);
+    await close(admin.accessToken, 'consultations', id).expect(200);
+
+    const types = (await notifTypes(owner.id)).filter((t) => t !== 'CONSULTATION_MESSAGE_RECEIVED');
+    expect(types).toEqual([
+      'CONSULTATION_REOPENED',
+      'CONSULTATION_CLOSED',
+      'CONSULTATION_REOPENED',
+      'CONSULTATION_CLOSED',
+    ]);
+    const row = await getTestDb()('notifications')
+      .where({ recipient_user_id: owner.id, type: 'CONSULTATION_REOPENED' })
+      .first();
+    expect(row).toMatchObject({ entity_type: 'CONSULTATION', entity_id: id });
+    expect(row.data).toMatchObject({ consultationId: id });
+    expect(row.title).toBe('أُعيد فتح استشارتك');
+
+    // visible through the API too
+    const list = await request(app).get('/api/v1/notifications').set(bearer(owner.accessToken));
+    expect((list.body.data as Array<{ type: string }>).map((n) => n.type)).toContain(
+      'CONSULTATION_REOPENED',
+    );
+  });
+
+  it('inquiries: the vet who asked is notified', async () => {
+    const admin = await registerAdmin(app);
+    await setAiSettings(app, admin.accessToken, { inquiryAiEnabled: true });
+    const vet = await registerApprovedVet(app);
+    const id = (await createInquiry(app, vet.accessToken, 'dose?')).body.data.id as string;
+    await reopen(admin.accessToken, 'inquiries', id).expect(200);
+    expect(await notifTypes(vet.id)).toContain('INQUIRY_REOPENED');
+  });
+
+  it('an admin reopening their own consultation gets no self-notification', async () => {
+    const admin = await registerAdmin(app);
+    await setAiSettings(app, admin.accessToken, { consultationAiEnabled: true });
+    const id = (await createConsultation(app, admin.accessToken, 'test')).body.data.id as string;
+    await reopen(admin.accessToken, 'consultations', id).expect(200);
+    expect(await notifTypes(admin.id)).not.toContain('CONSULTATION_REOPENED');
+  });
+});
+
 describe('Persistent AI instructions (global saved + per-conversation)', () => {
   it('global instruction is saved once, persisted in the DB, sent on every request, and edits apply to the next request', async () => {
     const admin = await registerAdmin(app);

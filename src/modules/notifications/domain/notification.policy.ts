@@ -123,6 +123,10 @@ export class NotificationPolicy {
         return this.threadClosed('CONSULTATION', 'CONSULTATION_CLOSED', p);
       case 'inquiry.closed':
         return this.threadClosed('INQUIRY', 'INQUIRY_CLOSED', p);
+      case 'consultation.reopened':
+        return this.threadReopened('CONSULTATION', 'CONSULTATION_REOPENED', p);
+      case 'inquiry.reopened':
+        return this.threadReopened('INQUIRY', 'INQUIRY_REOPENED', p);
 
       case 'support.created':
         return this.threadCreated('SUPPORT', 'SUPPORT_CREATED', p);
@@ -1201,7 +1205,40 @@ export class NotificationPolicy {
         {
           entityType: domain,
           entityId: threadId,
-          sourceEventKey: `${domain.toLowerCase()}.closed:${threadId}`,
+          // Per close: a thread can be reopened and closed again, and the
+          // (recipient, key) dedupe must not swallow the later closes.
+          sourceEventKey: `${domain.toLowerCase()}.closed:${threadId}${
+            str(p.closedAt) ? `:${str(p.closedAt)}` : ''
+          }`,
+        },
+      ),
+    ];
+  }
+
+  /**
+   * An Admin reopened the creator's AI-closed consultation / inquiry: tell the
+   * creator they can write again. The actor is never the recipient (an Admin
+   * reopening their own thread gets no self-notification). One per reopen.
+   */
+  private async threadReopened(
+    domain: 'CONSULTATION' | 'INQUIRY',
+    type: NotificationType,
+    p: P,
+  ): Promise<NotificationSpec[]> {
+    const repo = domain === 'CONSULTATION' ? this.deps.consultations : this.deps.inquiries;
+    const idField = `${domain.toLowerCase()}Id`;
+    const threadId = str(p[idField]);
+    const thread = await repo.findById(threadId);
+    if (!thread || thread.createdByUserId === str(p.actorUserId)) return [];
+    return [
+      this.spec(
+        type,
+        thread.createdByUserId,
+        { [idField]: threadId },
+        {
+          entityType: domain,
+          entityId: threadId,
+          sourceEventKey: `${domain.toLowerCase()}.reopened:${threadId}:${str(p.reopenedAt)}`,
         },
       ),
     ];

@@ -590,7 +590,11 @@ export class SupportThreadService {
       return closed;
     });
 
-    this.events.publish(this.cfg.events.closed, { [this.cfg.parentIdField]: thread.id });
+    // `closedAt` keeps every close of a reopened thread its own notification.
+    this.events.publish(this.cfg.events.closed, {
+      [this.cfg.parentIdField]: thread.id,
+      closedAt: updated.closedAt,
+    });
     return toThreadDTO(this.cfg.kind, updated);
   }
 
@@ -642,8 +646,15 @@ export class SupportThreadService {
       );
     });
 
-    this.events.publish(this.cfg.events.reopened, { [this.cfg.parentIdField]: thread.id });
-    return this.toViewerDTO(actor.principal, (await this.repo.findById(thread.id)) ?? thread);
+    const reopened = (await this.repo.findById(thread.id)) ?? thread;
+    // `reopenedAt` makes each reopen its own notification (dedupe key);
+    // `actorUserId` keeps an Admin from notifying themselves on their own thread.
+    this.events.publish(this.cfg.events.reopened, {
+      [this.cfg.parentIdField]: thread.id,
+      actorUserId: actor.principal.userId,
+      reopenedAt: reopened.updatedAt,
+    });
+    return this.toViewerDTO(actor.principal, reopened);
   }
 
   /**
