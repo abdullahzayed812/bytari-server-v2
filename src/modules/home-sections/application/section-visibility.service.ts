@@ -16,8 +16,8 @@ export interface SectionVisibilityActor {
 }
 
 /**
- * Admin on/off switches for Sections-page sections (today: the Veterinary
- * Syndicate). Read straight from the table on every call — one primary-key
+ * Admin on/off switches (Veterinary Syndicate on the Sections page, and its
+ * pinned block on the veterinarian Home screen — independent keys). Read straight from the table on every call — one primary-key
  * row, no cache — so a saved change is live on the very next request for
  * every user and every server instance.
  */

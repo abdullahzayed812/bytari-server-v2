@@ -32,7 +32,10 @@ describe('Sections-page visibility — Veterinary Syndicate switch', () => {
     const user = await registerUser(app);
     const res = await publicView(user.accessToken);
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ veterinarySyndicateSectionEnabled: true });
+    expect(res.body.data).toEqual({
+      veterinarySyndicateSectionEnabled: true,
+      veterinarySyndicateHomeEnabled: true,
+    });
     expect(await getTestDb()('section_visibility_settings').count('* as n').first()).toEqual({
       n: '0',
     });
@@ -216,5 +219,48 @@ describe('Sections-page visibility — Veterinary Syndicate switch', () => {
     expect(
       (await request(app).get(`${API}/vet-jobs/offers`).set(bearer(vet.accessToken))).status,
     ).toBe(200);
+  });
+});
+
+describe('Veterinarian Home visibility — pinned syndicates switch ("صور أقسام الصفحة الرئيسية")', () => {
+  it('is independent of the Sections-page switch, audited, admin-only, and blocks nothing', async () => {
+    const admin = await registerAdmin(app);
+    const vet = await registerApprovedVet(app);
+    const setHome = (token: string, enabled: unknown) =>
+      request(app)
+        .patch(`${API}/admin/home-sections/visibility`)
+        .set(bearer(token))
+        .send({ veterinarySyndicateHomeEnabled: enabled });
+
+    const off = await setHome(admin.accessToken, false);
+    expect(off.status).toBe(200);
+    expect(off.body.data).toEqual({
+      veterinarySyndicateSectionEnabled: true,
+      veterinarySyndicateHomeEnabled: false,
+    });
+    expect((await publicView(vet.accessToken)).body.data).toEqual({
+      veterinarySyndicateSectionEnabled: true,
+      veterinarySyndicateHomeEnabled: false,
+    });
+    const audit = await getTestDb()('audit_logs')
+      .where({ action: 'SECTION_VISIBILITY_UPDATED' })
+      .orderBy('created_at', 'desc')
+      .first();
+    expect(audit.metadata).toMatchObject({
+      key: 'VETERINARY_SYNDICATE_HOME_ENABLED',
+      oldValue: true,
+      newValue: false,
+    });
+
+    // Presentation only: the syndicate features keep working.
+    expect((await request(app).get(syn('/pinned')).set(bearer(vet.accessToken))).status).toBe(200);
+    expect((await request(app).get(syn('/')).set(bearer(vet.accessToken))).status).toBe(200);
+
+    // Only the admin permission may change it; booleans only.
+    expect((await setHome(vet.accessToken, true)).status).toBe(403);
+    expect((await setHome(admin.accessToken, 'off')).status).toBe(422);
+
+    const on = await setHome(admin.accessToken, true);
+    expect(on.body.data.veterinarySyndicateHomeEnabled).toBe(true);
   });
 });

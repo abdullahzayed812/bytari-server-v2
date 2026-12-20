@@ -55,6 +55,11 @@ const schemas: Obj = {
         type: 'boolean',
         description: 'Stored as VETERINARY_SYNDICATE_SECTION_ENABLED; default true.',
       },
+      veterinarySyndicateHomeEnabled: {
+        type: 'boolean',
+        description:
+          'Pinned syndicates block on the veterinarian Home screen. Stored as VETERINARY_SYNDICATE_HOME_ENABLED; default true.',
+      },
     },
   },
   HomeSectionImage: {
@@ -115,7 +120,10 @@ const paths: Obj = {
               type: 'object',
               additionalProperties: false,
               minProperties: 1,
-              properties: { veterinarySyndicateSectionEnabled: { type: 'boolean' } },
+              properties: {
+                veterinarySyndicateSectionEnabled: { type: 'boolean' },
+                veterinarySyndicateHomeEnabled: { type: 'boolean' },
+              },
             },
           },
         },
