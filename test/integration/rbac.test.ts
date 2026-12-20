@@ -198,6 +198,9 @@ describe('roles ↔ permissions', () => {
     expect(keys).toContain('poultry_supervision.manage');
     expect(keys).toContain('featured_organization.manage');
     expect(keys).toContain('veterinarian.document.manage');
-    expect(keys.length).toBe(95);
+    // Admin-only reopening of AI-closed consultations / inquiries.
+    expect(keys).toContain('consultation.reopen');
+    expect(keys).toContain('inquiry.reopen');
+    expect(keys.length).toBe(97);
   });
 });
