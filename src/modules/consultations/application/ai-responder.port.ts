@@ -19,8 +19,18 @@ export interface AiResponderPort {
     kind: ThreadKind;
     threadId: string;
     messages: Array<{ source: MessageSource; body: string }>;
-    /** Admin-configured fixed instruction (`ai_settings.instruction`), appended to the system prompt. */
+    /**
+     * Admin-configured GLOBAL instruction (`ai_settings.instruction`), saved once
+     * in the dashboard and sent with every request of this kind. Layered AFTER
+     * the built-in system prompt, which always takes precedence.
+     */
     instruction?: string | null;
+    /**
+     * Optional Admin instruction for THIS conversation only
+     * (`<thread>.ai_instruction`). Layered after the global one; it too can
+     * never override the built-in system prompt.
+     */
+    conversationInstruction?: string | null;
   }): Promise<string | null>;
 }
 

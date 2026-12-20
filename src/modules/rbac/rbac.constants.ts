@@ -74,11 +74,16 @@ export const PERMISSION_KEYS = [
   'consultation.respond',
   'consultation.close',
   'consultation.admin.read',
+  // Reopen an AI-closed consultation / inquiry and let the AI continue. Granted
+  // to NO base role or supervisor domain — ADMIN (override) only, unless an
+  // admin grants it to a custom role.
+  'consultation.reopen',
   'inquiry.create',
   'inquiry.read',
   'inquiry.respond',
   'inquiry.close',
   'inquiry.admin.read',
+  'inquiry.reopen',
   // Support messages ("تواصل معنا" / contact the administration). Any signed-in
   // user creates one; RESPONDER access is the ADMIN override or an ACTIVE
   // SUPPORT system-supervisor domain assignment. `support.create` is reserved —
@@ -305,11 +310,13 @@ export const PERMISSION_DEFINITIONS: Record<PermissionKey, string> = {
   'consultation.read': 'Read a consultation as a responder (supervisor / admin oversight)',
   'consultation.respond': 'Post a response message on a consultation',
   'consultation.close': 'Close a consultation',
+  'consultation.reopen': 'Reopen a closed consultation so the AI conversation can continue',
   'consultation.admin.read': 'List and view any consultation (system-wide)',
   'inquiry.create': 'Create an inquiry (reserved — creation is authentication-only)',
   'inquiry.read': 'Read an inquiry as a responder (supervisor / admin oversight)',
   'inquiry.respond': 'Post a response message on an inquiry',
   'inquiry.close': 'Close an inquiry',
+  'inquiry.reopen': 'Reopen a closed inquiry so the AI conversation can continue',
   'inquiry.admin.read': 'List and view any inquiry (system-wide)',
   'support.create': 'Create a support message (reserved — creation is authentication-only)',
   'support.read': 'Read a support message as a responder (supervisor / admin oversight)',

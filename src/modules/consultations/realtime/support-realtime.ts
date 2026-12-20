@@ -98,6 +98,8 @@ export function createSupportRealtime(container: Container): SupportRealtimeWiri
         'consultation.closed',
         'inquiry.closed',
         'support.closed',
+        'consultation.reopened',
+        'inquiry.reopened',
         'consultation.sender_blocked',
         'inquiry.sender_blocked',
         'support.sender_blocked',

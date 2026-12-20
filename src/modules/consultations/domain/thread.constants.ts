@@ -44,6 +44,7 @@ export const CONSULTATION_PERMISSION_KEYS = [
   'consultation.respond',
   'consultation.close',
   'consultation.admin.read',
+  'consultation.reopen',
 ] as const;
 
 export const INQUIRY_PERMISSION_KEYS = [
@@ -52,6 +53,7 @@ export const INQUIRY_PERMISSION_KEYS = [
   'inquiry.respond',
   'inquiry.close',
   'inquiry.admin.read',
+  'inquiry.reopen',
 ] as const;
 
 /**

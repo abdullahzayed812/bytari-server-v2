@@ -42,12 +42,24 @@ export interface ThreadKindConfig {
    * SUPPORT included, now allows them.
    */
   maxAttachmentImages: number;
-  perms: { read: string; respond: string; close: string; adminRead: string };
-  auditActions: { created: string; closed: string; blocked: string; unblocked: string };
+  /**
+   * `reopen` — Admin reopening of a closed AI thread (`null` = the kind cannot
+   * be reopened: SUPPORT is human-only and has no AI session to continue).
+   */
+  perms: { read: string; respond: string; close: string; adminRead: string; reopen: string | null };
+  auditActions: {
+    created: string;
+    closed: string;
+    reopened: string;
+    aiInstructionUpdated: string;
+    blocked: string;
+    unblocked: string;
+  };
   events: {
     created: string;
     message: string;
     closed: string;
+    reopened: string;
     blocked: string;
     unblocked: string;
   };
@@ -73,10 +85,13 @@ export const CONSULTATION_CONFIG: ThreadKindConfig = {
     respond: 'consultation.respond',
     close: 'consultation.close',
     adminRead: 'consultation.admin.read',
+    reopen: 'consultation.reopen',
   },
   auditActions: {
     created: AuditAction.CONSULTATION_CREATED,
     closed: AuditAction.CONSULTATION_CLOSED,
+    reopened: AuditAction.CONSULTATION_REOPENED,
+    aiInstructionUpdated: AuditAction.CONSULTATION_AI_INSTRUCTION_UPDATED,
     blocked: AuditAction.CONSULTATION_SENDER_BLOCKED,
     unblocked: AuditAction.CONSULTATION_SENDER_UNBLOCKED,
   },
@@ -84,6 +99,7 @@ export const CONSULTATION_CONFIG: ThreadKindConfig = {
     created: 'consultation.created',
     message: 'consultation.message.created',
     closed: 'consultation.closed',
+    reopened: 'consultation.reopened',
     blocked: 'consultation.sender_blocked',
     unblocked: 'consultation.sender_unblocked',
   },
@@ -108,10 +124,13 @@ export const INQUIRY_CONFIG: ThreadKindConfig = {
     respond: 'inquiry.respond',
     close: 'inquiry.close',
     adminRead: 'inquiry.admin.read',
+    reopen: 'inquiry.reopen',
   },
   auditActions: {
     created: AuditAction.INQUIRY_CREATED,
     closed: AuditAction.INQUIRY_CLOSED,
+    reopened: AuditAction.INQUIRY_REOPENED,
+    aiInstructionUpdated: AuditAction.INQUIRY_AI_INSTRUCTION_UPDATED,
     blocked: AuditAction.INQUIRY_SENDER_BLOCKED,
     unblocked: AuditAction.INQUIRY_SENDER_UNBLOCKED,
   },
@@ -119,6 +138,7 @@ export const INQUIRY_CONFIG: ThreadKindConfig = {
     created: 'inquiry.created',
     message: 'inquiry.message.created',
     closed: 'inquiry.closed',
+    reopened: 'inquiry.reopened',
     blocked: 'inquiry.sender_blocked',
     unblocked: 'inquiry.sender_unblocked',
   },
@@ -150,10 +170,14 @@ export const SUPPORT_CONFIG: ThreadKindConfig = {
     respond: 'support.respond',
     close: 'support.close',
     adminRead: 'support.admin.read',
+    reopen: null,
   },
   auditActions: {
     created: AuditAction.SUPPORT_MESSAGE_CREATED,
     closed: AuditAction.SUPPORT_MESSAGE_CLOSED,
+    // Unused — SUPPORT cannot be reopened and has no AI (perms.reopen === null).
+    reopened: AuditAction.SUPPORT_MESSAGE_CLOSED,
+    aiInstructionUpdated: AuditAction.SUPPORT_MESSAGE_CLOSED,
     blocked: AuditAction.SUPPORT_MESSAGE_SENDER_BLOCKED,
     unblocked: AuditAction.SUPPORT_MESSAGE_SENDER_UNBLOCKED,
   },
@@ -161,6 +185,7 @@ export const SUPPORT_CONFIG: ThreadKindConfig = {
     created: 'support.created',
     message: 'support.message.created',
     closed: 'support.closed',
+    reopened: 'support.reopened',
     blocked: 'support.sender_blocked',
     unblocked: 'support.sender_unblocked',
   },

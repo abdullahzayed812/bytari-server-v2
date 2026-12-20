@@ -127,6 +127,12 @@ export const updateAiSettingsBodySchema = z
       'Provide at least one of consultationAiEnabled, inquiryAiEnabled, consultationAiInstruction, inquiryAiInstruction',
   });
 
+/** One conversation's own AI instruction (admin); `null` / `''` clears it. */
+export const setThreadAiInstructionBodySchema = z
+  .object({ aiInstruction: z.string().max(AI_INSTRUCTION_MAX).nullable() })
+  .strict();
+
+export type SetThreadAiInstructionBody = z.infer<typeof setThreadAiInstructionBodySchema>;
 export type CreateConsultationBody = z.infer<typeof createConsultationBodySchema>;
 export type CreateInquiryBody = z.infer<typeof createInquiryBodySchema>;
 export type CreateSupportBody = z.infer<typeof createSupportBodySchema>;

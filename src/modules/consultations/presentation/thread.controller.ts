@@ -18,6 +18,7 @@ import type {
   ListMessagesQuery,
   ListThreadsQuery,
   SendThreadMessageBody,
+  SetThreadAiInstructionBody,
 } from './thread.schemas.js';
 
 /** HTTP adapter for one support-thread kind. No business logic. */
@@ -142,6 +143,20 @@ export class ThreadController {
   close = async (req: Request, res: Response): Promise<void> => {
     const { threadId } = validatedParams<{ threadId: string }>(req);
     sendSuccess(res, await this.service.close(this.actor(req), threadId));
+  };
+
+  reopen = async (req: Request, res: Response): Promise<void> => {
+    const { threadId } = validatedParams<{ threadId: string }>(req);
+    sendSuccess(res, await this.service.reopen(this.actor(req), threadId));
+  };
+
+  setAiInstruction = async (req: Request, res: Response): Promise<void> => {
+    const { threadId } = validatedParams<{ threadId: string }>(req);
+    const body = validatedBody<SetThreadAiInstructionBody>(req);
+    sendSuccess(
+      res,
+      await this.service.setAiInstruction(this.actor(req), threadId, body.aiInstruction),
+    );
   };
 
   block = async (req: Request, res: Response): Promise<void> => {

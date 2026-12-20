@@ -19,6 +19,7 @@ import {
   listMessagesQuerySchema,
   listThreadsQuerySchema,
   sendThreadMessageBodySchema,
+  setThreadAiInstructionBodySchema,
   threadIdParamSchema,
   updateAiSettingsBodySchema,
 } from './thread.schemas.js';
@@ -128,6 +129,20 @@ export function createSupportAdminRouter(c: Container): Router {
     validate({ params: threadIdParamSchema }),
     asyncHandler(consultations.get),
   );
+  // Reopen an AI-closed consultation (same id + history) and continue with the
+  // AI; its own AI instruction. The service re-checks every permission.
+  r.post(
+    '/consultations/:threadId/reopen',
+    authorize('consultation.reopen'),
+    validate({ params: threadIdParamSchema }),
+    asyncHandler(consultations.reopen),
+  );
+  r.put(
+    '/consultations/:threadId/ai-instruction',
+    authorize('ai.settings.manage'),
+    validate({ params: threadIdParamSchema, body: setThreadAiInstructionBodySchema }),
+    asyncHandler(consultations.setAiInstruction),
+  );
   r.get(
     '/inquiries',
     authorize('inquiry.admin.read'),
@@ -146,6 +161,18 @@ export function createSupportAdminRouter(c: Container): Router {
     authorize('inquiry.admin.read'),
     validate({ params: threadIdParamSchema }),
     asyncHandler(inquiries.get),
+  );
+  r.post(
+    '/inquiries/:threadId/reopen',
+    authorize('inquiry.reopen'),
+    validate({ params: threadIdParamSchema }),
+    asyncHandler(inquiries.reopen),
+  );
+  r.put(
+    '/inquiries/:threadId/ai-instruction',
+    authorize('ai.settings.manage'),
+    validate({ params: threadIdParamSchema, body: setThreadAiInstructionBodySchema }),
+    asyncHandler(inquiries.setAiInstruction),
   );
   r.get(
     '/support-messages',

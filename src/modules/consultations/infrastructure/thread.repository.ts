@@ -116,10 +116,44 @@ export class ThreadRepository {
         status: 'CLOSED',
         closed_at: trx.fn.now(),
         closed_by_user_id: closedByUserId,
+        // Every close ends the current "continue with AI" session.
+        ai_continued: false,
         updated_at: trx.fn.now(),
       })
       .returning('*')) as ThreadRow[];
     if (!row) throw new Error('thread not found on close');
+    return rowToThread(row);
+  }
+
+  /**
+   * Admin reopen: the SAME row goes back to OPEN (history untouched) and the AI
+   * keeps answering creator messages until the next close (`ai_continued`).
+   */
+  async reopen(id: string, trx: Knex.Transaction): Promise<SupportThread> {
+    const [row] = (await trx(this.cfg.threadTable)
+      .where({ id })
+      .update({
+        status: 'OPEN',
+        closed_at: null,
+        closed_by_user_id: null,
+        ai_continued: true,
+        updated_at: trx.fn.now(),
+      })
+      .returning('*')) as ThreadRow[];
+    if (!row) throw new Error('thread not found on reopen');
+    return rowToThread(row);
+  }
+
+  async setAiInstruction(
+    id: string,
+    instruction: string | null,
+    trx: Knex.Transaction,
+  ): Promise<SupportThread> {
+    const [row] = (await trx(this.cfg.threadTable)
+      .where({ id })
+      .update({ ai_instruction: instruction, updated_at: trx.fn.now() })
+      .returning('*')) as ThreadRow[];
+    if (!row) throw new Error('thread not found on AI instruction update');
     return rowToThread(row);
   }
 

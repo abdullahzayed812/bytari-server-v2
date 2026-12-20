@@ -21,6 +21,13 @@ export interface SupportThread {
   status: ThreadStatus;
   senderBlockedAt: string | null;
   aiResponded: boolean;
+  /**
+   * An Admin reopened the thread after a close: while OPEN, the AI answers every
+   * creator message without auto-closing. Cleared on every close.
+   */
+  aiContinued: boolean;
+  /** Admin's instruction for THIS conversation only (never shown to the creator). */
+  aiInstruction: string | null;
   lastMessageAt: string | null;
   closedAt: string | null;
   closedByUserId: string | null;
@@ -62,6 +69,8 @@ export interface ThreadDTO {
   preview: string | null;
   senderBlocked: boolean;
   aiResponded: boolean;
+  /** Reopened by an Admin: the AI keeps answering until the thread is closed again. */
+  aiContinued: boolean;
   lastMessageAt: string | null;
   closedAt: string | null;
   createdAt: string;
@@ -99,6 +108,8 @@ export interface ThreadRow {
   status: string;
   sender_blocked_at: Date | null;
   ai_responded: boolean;
+  ai_continued?: boolean | null;
+  ai_instruction?: string | null;
   last_message_at: Date | null;
   closed_at: Date | null;
   closed_by_user_id: string | null;
@@ -129,6 +140,8 @@ export function rowToThread(row: ThreadRow): SupportThread {
     status: row.status as ThreadStatus,
     senderBlockedAt: row.sender_blocked_at ? row.sender_blocked_at.toISOString() : null,
     aiResponded: row.ai_responded,
+    aiContinued: row.ai_continued === true,
+    aiInstruction: row.ai_instruction ?? null,
     lastMessageAt: row.last_message_at ? row.last_message_at.toISOString() : null,
     closedAt: row.closed_at ? row.closed_at.toISOString() : null,
     closedByUserId: row.closed_by_user_id,
@@ -163,6 +176,7 @@ export function toThreadDTO(kind: ThreadKind, t: SupportThread): ThreadDTO {
     preview: t.preview,
     senderBlocked: t.senderBlockedAt !== null,
     aiResponded: t.aiResponded,
+    aiContinued: t.aiContinued,
     lastMessageAt: t.lastMessageAt,
     closedAt: t.closedAt,
     createdAt: t.createdAt,
@@ -173,6 +187,15 @@ export function toThreadDTO(kind: ThreadKind, t: SupportThread): ThreadDTO {
 /** Admin / responder queue row: the thread plus whether it is new to the responder team. */
 export interface AdminThreadDTO extends ThreadDTO {
   responderUnread: boolean;
+}
+
+/**
+ * The thread as an AI manager (`ai.settings.manage`) sees it: plus the
+ * conversation-specific AI instruction, which never reaches the creator or a
+ * supervisor.
+ */
+export interface AiManagedThreadDTO extends ThreadDTO {
+  aiInstruction: string | null;
 }
 
 export function toAdminThreadDTO(kind: ThreadKind, t: SupportThread): AdminThreadDTO {

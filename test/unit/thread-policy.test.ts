@@ -14,6 +14,8 @@ function thread(over: Partial<SupportThread> = {}): SupportThread {
     status: 'OPEN',
     senderBlockedAt: null,
     aiResponded: false,
+    aiContinued: false,
+    aiInstruction: null,
     lastMessageAt: null,
     closedAt: null,
     closedByUserId: null,

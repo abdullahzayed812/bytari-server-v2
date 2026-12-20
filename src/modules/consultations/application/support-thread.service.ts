@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 import type { Logger } from 'pino';
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
 } from '../../../shared/errors/app-error.js';
@@ -24,6 +25,7 @@ import {
   toAdminThreadDTO,
   toThreadDTO,
   toThreadMessageDTO,
+  type AiManagedThreadDTO,
   type ListThreadsFilter,
   type SupportThread,
   type ThreadDTO,
@@ -51,6 +53,9 @@ const AUDIT_ENTITY: Record<string, string> = {
 
 /** How many trailing messages of a thread are sent to the AI as context. */
 const AI_CONTEXT_MESSAGE_LIMIT = 50;
+
+/** Manages the AI (global settings + per-conversation instructions) — ADMIN by default. */
+const AI_MANAGE_PERMISSION = 'ai.settings.manage';
 
 /**
  * The Consultation / Inquiry use cases. One instance per kind (see
@@ -303,13 +308,22 @@ export class SupportThreadService {
   }
 
   /**
-   * Single-response AI (consultations / inquiries): if AI is enabled for this
-   * kind and the thread has not been answered by the AI yet, send the thread
-   * + the Admin's fixed instruction to the responder, then — in ONE
-   * transaction — persist the reply as an `AI` message and CLOSE the thread
-   * (the AI answers once; no follow-up conversation). A provider failure or
-   * an empty reply is logged and swallowed: the thread is left OPEN and
-   * untouched, never marked answered/closed.
+   * AI replies (consultations / inquiries), if AI is enabled for this kind:
+   *
+   *  - First answer (single-response rule): the thread has not been answered
+   *    by the AI yet → send it + the instructions to the responder, then — in
+   *    ONE transaction — persist the reply as an `AI` message and CLOSE the
+   *    thread.
+   *  - Continued session: an Admin REOPENED the thread (`aiContinued`) → the AI
+   *    answers every creator message and the thread stays OPEN until someone
+   *    closes it again.
+   *
+   * Instructions sent: the Admin's GLOBAL saved instruction for the kind
+   * (`ai_settings.instruction`, read fresh every time so edits apply to the
+   * next request) and this conversation's own instruction, both layered after
+   * the built-in system prompt by the provider. A provider failure or an empty
+   * reply is logged and swallowed: the thread is left OPEN and untouched,
+   * never marked answered/closed.
    */
   private async maybeAiRespond(threadId: string): Promise<void> {
     // Automatic AI replies apply to CONSULTATION / INQUIRY only — SUPPORT is
@@ -328,7 +342,9 @@ export class SupportThreadService {
     if (!enabled) return;
 
     const current = await this.repo.findById(threadId);
-    if (!current || current.status === 'CLOSED' || current.aiResponded) return;
+    if (!current || current.status === 'CLOSED') return;
+    if (current.aiResponded && !current.aiContinued) return;
+    const continued = current.aiContinued;
 
     let reply: string | null;
     try {
@@ -338,6 +354,7 @@ export class SupportThreadService {
         threadId,
         messages: items.map((m) => ({ source: m.source, body: m.body })),
         instruction,
+        conversationInstruction: current.aiInstruction,
       });
     } catch (err) {
       this.log.warn({ err, threadId }, 'AI responder failed — thread left open and intact');
@@ -347,12 +364,19 @@ export class SupportThreadService {
 
     const now = new Date();
     const message = await this.db.transaction(async (tx) => {
+      // The provider call took a while: if a human closed the thread (or ended
+      // the continued session) meanwhile, drop the reply rather than post into
+      // a closed conversation.
+      const latest = await this.repo.findById(threadId, tx);
+      if (!latest || latest.status === 'CLOSED' || latest.aiContinued !== continued) return null;
       const created = await this.repo.createMessage(
         { threadId, senderUserId: null, source: 'AI', body: reply },
         tx,
       );
       await this.repo.markAiResponded(threadId, tx);
       await this.repo.touchLastMessageAt(threadId, now, tx);
+      // A reopened (continued) session stays OPEN until a human closes it.
+      if (continued) return created;
       await this.repo.close(threadId, null, tx);
       await this.audit.record(
         {
@@ -366,12 +390,14 @@ export class SupportThreadService {
       );
       return created;
     });
+    if (!message) return;
 
     this.events.publish(this.cfg.events.message, {
       [this.cfg.parentIdField]: threadId,
       messageId: message.id,
       source: 'AI',
     });
+    if (continued) return;
     // `closedByAi` — the creator was already notified of the AI answer, so the
     // notification policy skips a second "closed" push for this close.
     this.events.publish(this.cfg.events.closed, {
@@ -428,10 +454,26 @@ export class SupportThreadService {
     return { count: await this.repo.countUnread(filter) };
   }
 
-  async get(principal: AuthPrincipal, threadId: string): Promise<ThreadDTO> {
+  async get(principal: AuthPrincipal, threadId: string): Promise<ThreadDTO | AiManagedThreadDTO> {
     const thread = await this.load(threadId);
     await this.assertAccess(principal, thread);
-    return toThreadDTO(this.cfg.kind, thread);
+    return this.toViewerDTO(principal, thread);
+  }
+
+  /**
+   * The conversation-specific AI instruction is shown only to an AI manager
+   * (`ai.settings.manage` — ADMIN) of an AI kind; the creator and supervisors
+   * never see it.
+   */
+  private async toViewerDTO(
+    principal: AuthPrincipal,
+    thread: SupportThread,
+  ): Promise<ThreadDTO | AiManagedThreadDTO> {
+    const dto = toThreadDTO(this.cfg.kind, thread);
+    if (this.cfg.aiAutoRespond && (await this.authz.can(principal, AI_MANAGE_PERMISSION))) {
+      return { ...dto, aiInstruction: thread.aiInstruction };
+    }
+    return dto;
   }
 
   async listMessages(
@@ -550,6 +592,101 @@ export class SupportThreadService {
 
     this.events.publish(this.cfg.events.closed, { [this.cfg.parentIdField]: thread.id });
     return toThreadDTO(this.cfg.kind, updated);
+  }
+
+  /**
+   * Admin reopen of a CLOSED AI thread (consultation / inquiry). The SAME
+   * thread id and full message history are kept; the thread goes back to OPEN
+   * and enters a continued AI session (`aiContinued`): the creator — and the
+   * Admin — can post again and the AI answers each creator message without
+   * auto-closing, until the thread is closed again. Repeatable.
+   * Permission: `<kind>.reopen` (ADMIN override; no base role or supervisor
+   * domain holds it). Audited as `<KIND>_REOPENED`.
+   */
+  async reopen(actor: ThreadActor, threadId: string): Promise<ThreadDTO | AiManagedThreadDTO> {
+    const reopenPerm = this.cfg.perms.reopen;
+    if (!reopenPerm || !this.cfg.aiAutoRespond) {
+      throw new BadRequestError(`A ${this.label().toLowerCase()} cannot be reopened`);
+    }
+    const thread = await this.load(threadId);
+    await this.assertAccess(actor.principal, thread);
+    if (!(await this.authz.can(actor.principal, reopenPerm))) {
+      throw new ForbiddenError(`You cannot reopen this ${this.label().toLowerCase()}`, {
+        code: ErrorCode.PERMISSION_DENIED,
+      });
+    }
+    if (thread.status !== 'CLOSED') {
+      throw new ConflictError(`This ${this.label().toLowerCase()} is already open`, {
+        code: ErrorCode.CONFLICT,
+      });
+    }
+
+    await this.db.transaction(async (tx) => {
+      await this.repo.reopen(thread.id, tx);
+      await this.audit.record(
+        {
+          action: this.cfg.auditActions.reopened,
+          entityType: this.entityType,
+          entityId: thread.id,
+          actorUserId: actor.principal.userId,
+          metadata: {
+            [this.cfg.parentIdField]: thread.id,
+            previousClosedAt: thread.closedAt,
+            // null = the previous close was the AI's automatic single-response close.
+            previousClosedByUserId: thread.closedByUserId,
+            aiResponded: thread.aiResponded,
+          },
+          context: actor.context,
+        },
+        tx,
+      );
+    });
+
+    this.events.publish(this.cfg.events.reopened, { [this.cfg.parentIdField]: thread.id });
+    return this.toViewerDTO(actor.principal, (await this.repo.findById(thread.id)) ?? thread);
+  }
+
+  /**
+   * Set / clear this conversation's own AI instruction (`ai.settings.manage`).
+   * Kept separate from the global saved instruction in `ai_settings`; applies
+   * to every following AI reply in this thread. Audited with its length only.
+   */
+  async setAiInstruction(
+    actor: ThreadActor,
+    threadId: string,
+    instruction: string | null,
+  ): Promise<ThreadDTO | AiManagedThreadDTO> {
+    if (!this.cfg.aiAutoRespond) {
+      throw new BadRequestError(`A ${this.label().toLowerCase()} has no AI conversation`);
+    }
+    const thread = await this.load(threadId);
+    await this.assertAccess(actor.principal, thread);
+    if (!(await this.authz.can(actor.principal, AI_MANAGE_PERMISSION))) {
+      throw new ForbiddenError('You cannot manage AI instructions', {
+        code: ErrorCode.PERMISSION_DENIED,
+      });
+    }
+    const trimmed = instruction?.trim() ?? '';
+    const next = trimmed.length > 0 ? trimmed : null;
+
+    if (next !== thread.aiInstruction) {
+      await this.db.transaction(async (tx) => {
+        await this.repo.setAiInstruction(thread.id, next, tx);
+        await this.audit.record(
+          {
+            action: this.cfg.auditActions.aiInstructionUpdated,
+            entityType: this.entityType,
+            entityId: thread.id,
+            actorUserId: actor.principal.userId,
+            // Length only — the instruction text stays out of the audit log.
+            metadata: { [this.cfg.parentIdField]: thread.id, instructionLength: next?.length ?? 0 },
+            context: actor.context,
+          },
+          tx,
+        );
+      });
+    }
+    return this.toViewerDTO(actor.principal, (await this.repo.findById(thread.id)) ?? thread);
   }
 
   async setSenderBlocked(
