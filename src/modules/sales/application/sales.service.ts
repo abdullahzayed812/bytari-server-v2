@@ -19,6 +19,7 @@ import {
   SalesAuditAction,
   SalesAuditEntity,
   type PaymentMethod,
+  type ReceiptCurrency,
 } from '../domain/sales.constants.js';
 import type {
   ClientItemDTO,
@@ -43,8 +44,14 @@ export type SaleLineInput =
 
 export interface CreateReceiptInput {
   requestId: string;
-  /** The buyer (breeder / field / office customer); null = cash sale without a name. */
+  /** The buyer (breeder / field / office customer); null = cash sale without an account. */
   clientId: string | null;
+  /**
+   * "بدون اسم" with a typed name: a customer who has no account here. Only
+   * used when `clientId` is null; such a sale is paid in full (no debt
+   * without an account).
+   */
+  customerName?: string | null;
   saleDate: string;
   lines: SaleLineInput[];
   paidAmount: bigint;
@@ -116,23 +123,12 @@ export class SalesService {
     const prior = await this.repo.findReceiptByRequestId(organizationId, input.requestId);
     if (prior) return { receipt: await this.replayReceipt(prior, input, actor), created: false };
 
-    const today = businessToday();
-    if (input.saleDate > today) {
-      throw new BadRequestError('The sale date cannot be in the future', {
-        details: [{ path: 'saleDate', message: 'future', rule: 'maxToday' }],
-      });
-    }
+    this.assertSaleDate(input.saleDate);
     const org = await this.organizations.findById(organizationId);
     if (!org) throw new NotFoundError('Organization not found');
-    const author =
-      (await this.clients.userDisplayName(actor.principal.userId)) ?? actor.principal.userId;
-
-    let client: ClinicClient | null = null;
-    let customerName: string | null = null;
-    if (input.clientId) {
-      client = await this.clients.findInClinic(organizationId, input.clientId);
-      customerName = await this.displayName(organizationId, client);
-    }
+    const author = await this.authorName(actor);
+    const buyer = await this.buyer(organizationId, input);
+    const currency = (await this.receiptTheme(organizationId)).currency;
 
     const receiptId = randomUUID();
     let ledger: { entry: EntryRow; client: ClinicClient } | null = null;
@@ -144,248 +140,18 @@ export class SalesService {
         await this.lockRequest(tx, organizationId, input.requestId);
         const raced = await this.repo.findReceiptByRequestId(organizationId, input.requestId, tx);
         if (raced) throw new ReplayedRequest();
-        if (client) {
-          await tx('clinic_clients')
-            .where({ id: client.id, organization_id: organizationId })
-            .forShare();
-          client = await this.clients.findInClinic(organizationId, client.id);
-          this.assertOpenRelationship(client);
-        }
-
-        // --- stock lines: lock each batch (stable order → no deadlocks) --------
-        const lines: ReceiptLineInsert[] = [];
-        const stockOps: Array<{
-          batchId: string;
-          itemId: string;
-          qty: number;
-          name: string;
-          batchNo: string | null;
-        }> = [];
-        const left = new Map<string, number>();
-        const stockInputs = input.lines
-          .map((l, i) => ({ l, i }))
-          .filter(
-            (x): x is { l: Extract<SaleLineInput, { itemId: string }>; i: number } => !x.l.manual,
-          );
-        const order = [...new Set(stockInputs.map((x) => x.l.batchId))].sort();
-        const batches = new Map<string, Awaited<ReturnType<SalesRepository['lockBatch']>>>();
-        for (const id of order) batches.set(id, await this.repo.lockBatch(organizationId, id, tx));
-        const items = new Map<string, Awaited<ReturnType<SalesRepository['lockItem']>>>();
-
-        for (const [index, l] of input.lines.entries()) {
-          if (l.manual) {
-            lines.push({
-              lineNo: index + 1,
-              manual: true,
-              itemId: null,
-              batchId: null,
-              name: l.name.trim(),
-              unit: l.unit?.trim() || null,
-              itemType: null,
-              batchNo: null,
-              expiryDate: null,
-              quantity: l.quantity,
-              unitPrice: l.unitPrice,
-              unitCost: null,
-            });
-            continue;
-          }
-          const batch = batches.get(l.batchId) ?? null;
-          if (!batch || batch.item_id !== l.itemId) {
-            throw new ConflictError('This batch is no longer in stock', {
-              code: ErrorCode.INVENTORY_INSUFFICIENT_STOCK,
-              details: [{ path: `lines.${index}`, message: '0', rule: 'stock' }],
-            });
-          }
-          if (!items.has(l.itemId))
-            items.set(l.itemId, await this.repo.lockItem(organizationId, l.itemId, tx));
-          const item = items.get(l.itemId);
-          if (!item) throw new NotFoundError('Item not found');
-          if (item.archived_at) {
-            throw new ConflictError('The item is archived — restore it first', {
-              code: ErrorCode.INVENTORY_ITEM_ARCHIVED,
-              details: [{ path: `lines.${index}`, message: item.name, rule: 'archived' }],
-            });
-          }
-          if (batch.expiry_date && batch.expiry_date < today) {
-            throw new ConflictError('This batch is expired', {
-              code: ErrorCode.INVENTORY_BATCH_EXPIRED,
-              details: [{ path: `lines.${index}`, message: batch.expiry_date, rule: 'expiry' }],
-            });
-          }
-          const available = left.get(batch.id) ?? batch.quantity;
-          if (l.quantity > available) {
-            throw new ConflictError('Not enough stock in this batch', {
-              code: ErrorCode.INVENTORY_INSUFFICIENT_STOCK,
-              details: [{ path: `lines.${index}`, message: String(available), rule: 'stock' }],
-            });
-          }
-          left.set(batch.id, available - l.quantity);
-          lines.push({
-            lineNo: index + 1,
-            manual: false,
-            itemId: item.id,
-            batchId: batch.id,
-            name: item.name,
-            unit: item.unit,
-            itemType: item.item_type,
-            batchNo: batch.batch_no,
-            expiryDate: batch.expiry_date,
-            quantity: l.quantity,
-            unitPrice: l.unitPrice ?? num(item.sale_price),
-            unitCost: item.purchase_price === null ? null : num(item.purchase_price),
-          });
-          stockOps.push({
-            batchId: batch.id,
-            itemId: item.id,
-            qty: l.quantity,
-            name: item.name,
-            batchNo: batch.batch_no,
-          });
-        }
-
-        // --- totals + payment ------------------------------------------------------
-        const total = lines.reduce((s, l) => s + l.unitPrice * BigInt(l.quantity), 0n);
-        const paid = input.paidAmount;
-        if (paid < 0n || paid > total) {
-          throw new BadRequestError('The paid amount must be between 0 and the total', {
-            code: ErrorCode.SALE_PAID_INVALID,
-            details: [{ path: 'paidAmount', message: str(total), rule: 'range' }],
-          });
-        }
-        const debt = total - paid;
-        if (debt > 0n && !client) {
-          throw new BadRequestError('A debt needs a named client', {
-            code: ErrorCode.SALE_DEBT_NEEDS_CLIENT,
-          });
-        }
-        const dueDate = debt > 0n ? (input.dueDate ?? null) : null;
-        if (dueDate && dueDate < input.saleDate) {
-          throw new BadRequestError('The due date cannot be before the sale date', {
-            details: [{ path: 'dueDate', message: 'before saleDate', rule: 'minSaleDate' }],
-          });
-        }
-        const method: PaymentMethod = debt === 0n ? 'CASH' : paid === 0n ? 'CREDIT' : 'PARTIAL';
-
-        const receiptNo = await this.repo.nextNumber(organizationId, DocumentCounter.RECEIPT, tx);
-
-        // --- the debt: one CHARGE on the buyer's account -----------------------------
-        let posted: { entry: EntryRow; client: ClinicClient } | null = null;
-        if (debt > 0n && client) {
-          posted = await this.accounts.postSourcedInTx(
-            tx,
-            organizationId,
-            client.id,
-            {
-              type: 'CHARGE',
-              amount: debt,
-              entryDate: input.saleDate,
-              dueDate,
-              description: `وصل #${receiptNo}`,
-              requestId: randomUUID(),
-              source: { type: 'SALE', id: receiptId },
-            },
-            { actorUserId: actor.principal.userId, context: actor.context },
-            author,
-          );
-        }
-
-        await this.repo.insertReceipt(
-          {
-            id: receiptId,
-            organizationId,
-            receiptNo,
-            clientId: client?.id ?? null,
-            customerName,
-            saleDate: input.saleDate,
-            total,
-            paidAmount: paid,
-            paymentMethod: method,
-            dueDate,
-            note: input.note?.trim() || null,
-            ledgerEntryId: posted?.entry.id ?? null,
-            requestId: input.requestId,
-            createdByUserId: actor.principal.userId,
-            createdByName: author,
-          },
-          tx,
-        );
-        const inserted = await this.repo.insertLines(organizationId, receiptId, lines, tx);
-
-        // --- stock out ---------------------------------------------------------------------
-        const balance = new Map<string, number>();
-        for (const op of stockOps) {
-          const before = balance.get(op.batchId) ?? batches.get(op.batchId)!.quantity;
-          const after = before - op.qty;
-          balance.set(op.batchId, after);
-          await this.repo.setBatchQuantity(op.batchId, after, tx);
-          await this.repo.insertMovement(
-            {
-              organizationId,
-              itemId: op.itemId,
-              batchId: op.batchId,
-              itemName: op.name,
-              batchNo: op.batchNo,
-              kind: 'SALE',
-              quantityDelta: -op.qty,
-              balanceAfter: after,
-              receiptId,
-              createdByUserId: actor.principal.userId,
-              createdByName: author,
-            },
-            tx,
-          );
-        }
-
-        // --- clinic dispensing records (breeder / field only) -------------------------
-        if (
-          org.type === 'CLINIC' &&
-          client &&
-          (client.kind === 'BREEDER' || client.kind === 'FIELD')
-        ) {
-          const sections = await this.clients.sectionsFor(client);
-          for (const line of inserted) {
-            const section = line.item_type ? DISPENSE_SECTION[line.item_type] : undefined;
-            if (!section || line.is_manual) continue;
-            await this.repo.insertDispenseRecord(
-              {
-                organizationId,
-                clinicClientId: client.id,
-                section,
-                title: line.name,
-                recordDate: input.saleDate,
-                batchNo: line.batch_no,
-                quantity: line.quantity,
-                receiptLineId: line.id,
-                shared: isSectionVisibleToClient(client.kind, sections, section),
-                createdByUserId: actor.principal.userId,
-                createdByName: author,
-              },
-              tx,
-            );
-          }
-        }
-
-        await this.audit.record(
-          {
-            action: SalesAuditAction.RECEIPT_CREATED,
-            entityType: SalesAuditEntity.RECEIPT,
-            entityId: receiptId,
-            actorUserId: actor.principal.userId,
-            metadata: {
-              organizationId,
-              receiptNo,
-              clientId: client?.id ?? null,
-              total: str(total),
-              paid: str(paid),
-              debt: str(debt),
-              lines: lines.length,
-            },
-            context: actor.context,
-          },
-          tx,
-        );
-        return posted;
+        return this.issueInTx(tx, {
+          organizationId,
+          org,
+          receiptId,
+          input,
+          client: buyer.client,
+          customerName: buyer.customerName,
+          actor,
+          author,
+          currency,
+          replacesReceiptId: null,
+        });
       });
     } catch (err) {
       if (isUniqueViolation(err) || err instanceof ReplayedRequest) {
@@ -400,6 +166,580 @@ export class SalesService {
       receipt: await this.getReceipt(organizationId, receiptId, actor.principal),
       created: true,
     };
+  }
+
+  /**
+   * "حذف الوصل". A receipt is financial history, so it is never removed: it is
+   * VOIDED once, in one transaction —
+   *  - every un-returned stock quantity goes back to its batch (movement
+   *    SALE_VOID; a batch deleted since is skipped — nothing to put it in);
+   *  - the clinic dispensing records show the quantity as returned;
+   *  - the receipt's outstanding debt (its charge minus what returns already
+   *    credited) is credited by a sourced ledger ADJUSTMENT, capped at the
+   *    account balance, exactly like a return;
+   *  - the rest of the value still on the receipt was paid and is a refund.
+   * A voided receipt takes no return, edit or second void.
+   */
+  async voidReceipt(
+    organizationId: string,
+    receiptId: string,
+    input: { reason: string },
+    actor: SalesActor,
+  ): Promise<ReceiptDTO> {
+    const author = await this.authorName(actor);
+    const ledger = await this.db.transaction(async (tx) => {
+      if (!(await this.repo.lockReceipt(organizationId, receiptId, tx))) {
+        throw new NotFoundError('Receipt not found');
+      }
+      const receipt = (await this.repo.findReceipt(organizationId, receiptId, tx))!;
+      if (receipt.voided_at) throw this.alreadyVoided();
+      const value = num(receipt.total) - num(receipt.returned_total ?? 0);
+      const result = await this.voidInTx(tx, receipt, input.reason, actor, author, (credit) =>
+        value > credit ? value - credit : 0n,
+      );
+      await this.audit.record(
+        {
+          action: SalesAuditAction.RECEIPT_VOIDED,
+          entityType: SalesAuditEntity.RECEIPT,
+          entityId: receiptId,
+          actorUserId: actor.principal.userId,
+          metadata: {
+            organizationId,
+            receiptNo: receipt.receipt_no,
+            clientId: receipt.client_id,
+            total: str(num(receipt.total)),
+            debtCredit: str(result.credit),
+            refund: str(result.refund),
+            restockedLines: result.restockedLines,
+          },
+          context: actor.context,
+        },
+        tx,
+      );
+      return result.posted;
+    });
+    if (ledger) await this.accounts.publishSourcedEntry(ledger.client, ledger.entry);
+    return this.getReceipt(organizationId, receiptId, actor.principal);
+  }
+
+  /**
+   * "تعديل الوصل". Receipt rows are immutable, so a correction is: void the
+   * original and issue the corrected receipt, in ONE transaction (both or
+   * neither). The original's stock comes back first, so the corrected one can
+   * sell the same units; its debt is posted before the original's debt is
+   * credited, so payments already received stay on the account and settle the
+   * corrected debt instead of becoming a refund. The corrected receipt gets a
+   * new number and points at the original (`replaces`); the original keeps
+   * its number, marked as corrected. A receipt with returns cannot be
+   * corrected (its returns would point at a voided receipt) — void it instead.
+   */
+  async reissueReceipt(
+    organizationId: string,
+    receiptId: string,
+    input: CreateReceiptInput & { reason: string },
+    actor: SalesActor,
+  ): Promise<{ receipt: ReceiptDTO; created: boolean }> {
+    const prior = await this.repo.findReceiptByRequestId(organizationId, input.requestId);
+    if (prior) {
+      if (prior.replaces_receipt_id !== receiptId) throw this.reused();
+      return { receipt: await this.replayReceipt(prior, input, actor), created: false };
+    }
+    this.assertSaleDate(input.saleDate);
+    const org = await this.organizations.findById(organizationId);
+    if (!org) throw new NotFoundError('Organization not found');
+    const author = await this.authorName(actor);
+    const buyer = await this.buyer(organizationId, input);
+
+    const newId = randomUUID();
+    const posted: Array<{ entry: EntryRow; client: ClinicClient }> = [];
+    try {
+      await this.db.transaction(async (tx) => {
+        await this.lockRequest(tx, organizationId, input.requestId);
+        if (await this.repo.findReceiptByRequestId(organizationId, input.requestId, tx)) {
+          throw new ReplayedRequest();
+        }
+        if (!(await this.repo.lockReceipt(organizationId, receiptId, tx))) {
+          throw new NotFoundError('Receipt not found');
+        }
+        const original = (await this.repo.findReceipt(organizationId, receiptId, tx))!;
+        if (original.voided_at) throw this.alreadyVoided();
+        if (num(original.returned_total ?? 0) > 0n) {
+          throw new ConflictError('This receipt has returns — it cannot be corrected', {
+            code: ErrorCode.SALE_RECEIPT_HAS_RETURNS,
+          });
+        }
+        // Lock every batch either receipt touches, in one stable order, before
+        // anything moves (a concurrent sale locks the same way → no deadlock).
+        const oldLines = await this.repo.listLines([receiptId], tx);
+        const batchIds = new Set<string>();
+        for (const l of oldLines) if (l.batch_id) batchIds.add(l.batch_id);
+        for (const l of input.lines) if (!l.manual) batchIds.add(l.batchId);
+        for (const id of [...batchIds].sort()) await this.repo.lockBatch(organizationId, id, tx);
+
+        const restocked = await this.restockInTx(tx, original, oldLines, actor, author);
+        const charge = await this.issueInTx(tx, {
+          organizationId,
+          org,
+          receiptId: newId,
+          input,
+          client: buyer.client,
+          customerName: buyer.customerName,
+          actor,
+          author,
+          // A correction keeps the original's currency.
+          currency: original.currency,
+          replacesReceiptId: receiptId,
+        });
+        if (charge) posted.push(charge);
+        const oldPaid = num(original.paid_amount);
+        const credit = await this.creditInTx(tx, original, author, actor, input.reason);
+        if (credit.posted) posted.push(credit.posted);
+        const outstanding = num(original.debt_amount);
+        const refund =
+          (oldPaid > input.paidAmount ? oldPaid - input.paidAmount : 0n) +
+          (outstanding > credit.amount ? outstanding - credit.amount : 0n);
+        await this.repo.markVoided(
+          receiptId,
+          {
+            byUserId: actor.principal.userId,
+            byName: author,
+            reason: input.reason.trim(),
+            credit: credit.amount,
+            refund,
+            ledgerEntryId: credit.posted?.entry.id ?? null,
+          },
+          tx,
+        );
+        await this.audit.record(
+          {
+            action: SalesAuditAction.RECEIPT_REISSUED,
+            entityType: SalesAuditEntity.RECEIPT,
+            entityId: receiptId,
+            actorUserId: actor.principal.userId,
+            metadata: {
+              organizationId,
+              receiptNo: original.receipt_no,
+              replacedByReceiptId: newId,
+              oldTotal: str(num(original.total)),
+              debtCredit: str(credit.amount),
+              refund: str(refund),
+              restockedLines: restocked,
+            },
+            context: actor.context,
+          },
+          tx,
+        );
+      });
+    } catch (err) {
+      if (isUniqueViolation(err) || err instanceof ReplayedRequest) {
+        const again = await this.repo.findReceiptByRequestId(organizationId, input.requestId);
+        if (again && again.replaces_receipt_id === receiptId) {
+          return { receipt: await this.replayReceipt(again, input, actor), created: false };
+        }
+        if (again) throw this.reused();
+      }
+      throw err;
+    }
+    for (const p of posted) await this.accounts.publishSourcedEntry(p.client, p.entry);
+    return {
+      receipt: await this.getReceipt(organizationId, newId, actor.principal),
+      created: true,
+    };
+  }
+
+  /**
+   * One receipt's rows, stock, debt and dispensing records inside the caller's
+   * transaction (request lock already held). Returns the posted debt, if any.
+   */
+  private async issueInTx(
+    tx: Knex.Transaction,
+    ctx: {
+      organizationId: string;
+      org: { type: string };
+      receiptId: string;
+      input: CreateReceiptInput;
+      client: ClinicClient | null;
+      customerName: string | null;
+      actor: SalesActor;
+      author: string;
+      currency: ReceiptCurrency;
+      replacesReceiptId: string | null;
+    },
+  ): Promise<{ entry: EntryRow; client: ClinicClient } | null> {
+    const today = businessToday();
+    let client = ctx.client;
+    if (client) {
+      await tx('clinic_clients')
+        .where({ id: client.id, organization_id: ctx.organizationId })
+        .forShare();
+      client = await this.clients.findInClinic(ctx.organizationId, client.id);
+      this.assertOpenRelationship(client);
+    }
+
+    // --- stock lines: lock each batch (stable order → no deadlocks) --------
+    const lines: ReceiptLineInsert[] = [];
+    const stockOps: Array<{
+      batchId: string;
+      itemId: string;
+      qty: number;
+      name: string;
+      batchNo: string | null;
+    }> = [];
+    const left = new Map<string, number>();
+    const stockInputs = ctx.input.lines
+      .map((l, i) => ({ l, i }))
+      .filter(
+        (x): x is { l: Extract<SaleLineInput, { itemId: string }>; i: number } => !x.l.manual,
+      );
+    const order = [...new Set(stockInputs.map((x) => x.l.batchId))].sort();
+    const batches = new Map<string, Awaited<ReturnType<SalesRepository['lockBatch']>>>();
+    for (const id of order) batches.set(id, await this.repo.lockBatch(ctx.organizationId, id, tx));
+    const items = new Map<string, Awaited<ReturnType<SalesRepository['lockItem']>>>();
+
+    for (const [index, l] of ctx.input.lines.entries()) {
+      if (l.manual) {
+        lines.push({
+          lineNo: index + 1,
+          manual: true,
+          itemId: null,
+          batchId: null,
+          name: l.name.trim(),
+          unit: l.unit?.trim() || null,
+          itemType: null,
+          batchNo: null,
+          expiryDate: null,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          unitCost: null,
+        });
+        continue;
+      }
+      const batch = batches.get(l.batchId) ?? null;
+      if (!batch || batch.item_id !== l.itemId) {
+        throw new ConflictError('This batch is no longer in stock', {
+          code: ErrorCode.INVENTORY_INSUFFICIENT_STOCK,
+          details: [{ path: `lines.${index}`, message: '0', rule: 'stock' }],
+        });
+      }
+      if (!items.has(l.itemId))
+        items.set(l.itemId, await this.repo.lockItem(ctx.organizationId, l.itemId, tx));
+      const item = items.get(l.itemId);
+      if (!item) throw new NotFoundError('Item not found');
+      if (item.archived_at) {
+        throw new ConflictError('The item is archived — restore it first', {
+          code: ErrorCode.INVENTORY_ITEM_ARCHIVED,
+          details: [{ path: `lines.${index}`, message: item.name, rule: 'archived' }],
+        });
+      }
+      if (batch.expiry_date && batch.expiry_date < today) {
+        throw new ConflictError('This batch is expired', {
+          code: ErrorCode.INVENTORY_BATCH_EXPIRED,
+          details: [{ path: `lines.${index}`, message: batch.expiry_date, rule: 'expiry' }],
+        });
+      }
+      const available = left.get(batch.id) ?? batch.quantity;
+      if (l.quantity > available) {
+        throw new ConflictError('Not enough stock in this batch', {
+          code: ErrorCode.INVENTORY_INSUFFICIENT_STOCK,
+          details: [{ path: `lines.${index}`, message: String(available), rule: 'stock' }],
+        });
+      }
+      left.set(batch.id, available - l.quantity);
+      lines.push({
+        lineNo: index + 1,
+        manual: false,
+        itemId: item.id,
+        batchId: batch.id,
+        name: item.name,
+        unit: item.unit,
+        itemType: item.item_type,
+        batchNo: batch.batch_no,
+        expiryDate: batch.expiry_date,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice ?? num(item.sale_price),
+        unitCost: item.purchase_price === null ? null : num(item.purchase_price),
+      });
+      stockOps.push({
+        batchId: batch.id,
+        itemId: item.id,
+        qty: l.quantity,
+        name: item.name,
+        batchNo: batch.batch_no,
+      });
+    }
+
+    // --- totals + payment ------------------------------------------------------
+    const total = lines.reduce((s, l) => s + l.unitPrice * BigInt(l.quantity), 0n);
+    const paid = ctx.input.paidAmount;
+    if (paid < 0n || paid > total) {
+      throw new BadRequestError('The paid amount must be between 0 and the total', {
+        code: ErrorCode.SALE_PAID_INVALID,
+        details: [{ path: 'paidAmount', message: str(total), rule: 'range' }],
+      });
+    }
+    const debt = total - paid;
+    if (debt > 0n && !client) {
+      throw new BadRequestError('A debt needs a named client', {
+        code: ErrorCode.SALE_DEBT_NEEDS_CLIENT,
+      });
+    }
+    const dueDate = debt > 0n ? (ctx.input.dueDate ?? null) : null;
+    if (dueDate && dueDate < ctx.input.saleDate) {
+      throw new BadRequestError('The due date cannot be before the sale date', {
+        details: [{ path: 'dueDate', message: 'before saleDate', rule: 'minSaleDate' }],
+      });
+    }
+    const method: PaymentMethod = debt === 0n ? 'CASH' : paid === 0n ? 'CREDIT' : 'PARTIAL';
+
+    const receiptNo = await this.repo.nextNumber(ctx.organizationId, DocumentCounter.RECEIPT, tx);
+
+    // --- the debt: one CHARGE on the buyer's account -----------------------------
+    let posted: { entry: EntryRow; client: ClinicClient } | null = null;
+    if (debt > 0n && client) {
+      posted = await this.accounts.postSourcedInTx(
+        tx,
+        ctx.organizationId,
+        client.id,
+        {
+          type: 'CHARGE',
+          amount: debt,
+          entryDate: ctx.input.saleDate,
+          dueDate,
+          description: `وصل #${receiptNo}`,
+          requestId: randomUUID(),
+          source: { type: 'SALE', id: ctx.receiptId },
+        },
+        { actorUserId: ctx.actor.principal.userId, context: ctx.actor.context },
+        ctx.author,
+      );
+    }
+
+    await this.repo.insertReceipt(
+      {
+        id: ctx.receiptId,
+        organizationId: ctx.organizationId,
+        receiptNo,
+        clientId: client?.id ?? null,
+        customerName: ctx.customerName,
+        saleDate: ctx.input.saleDate,
+        total,
+        paidAmount: paid,
+        paymentMethod: method,
+        dueDate,
+        note: ctx.input.note?.trim() || null,
+        ledgerEntryId: posted?.entry.id ?? null,
+        requestId: ctx.input.requestId,
+        createdByUserId: ctx.actor.principal.userId,
+        createdByName: ctx.author,
+        currency: ctx.currency,
+        replacesReceiptId: ctx.replacesReceiptId,
+      },
+      tx,
+    );
+    const inserted = await this.repo.insertLines(ctx.organizationId, ctx.receiptId, lines, tx);
+
+    // --- stock out ---------------------------------------------------------------------
+    const balance = new Map<string, number>();
+    for (const op of stockOps) {
+      const before = balance.get(op.batchId) ?? batches.get(op.batchId)!.quantity;
+      const after = before - op.qty;
+      balance.set(op.batchId, after);
+      await this.repo.setBatchQuantity(op.batchId, after, tx);
+      await this.repo.insertMovement(
+        {
+          organizationId: ctx.organizationId,
+          itemId: op.itemId,
+          batchId: op.batchId,
+          itemName: op.name,
+          batchNo: op.batchNo,
+          kind: 'SALE',
+          quantityDelta: -op.qty,
+          balanceAfter: after,
+          receiptId: ctx.receiptId,
+          createdByUserId: ctx.actor.principal.userId,
+          createdByName: ctx.author,
+        },
+        tx,
+      );
+    }
+
+    // --- clinic dispensing records (breeder / field only) -------------------------
+    if (
+      ctx.org.type === 'CLINIC' &&
+      client &&
+      (client.kind === 'BREEDER' || client.kind === 'FIELD')
+    ) {
+      const sections = await this.clients.sectionsFor(client);
+      for (const line of inserted) {
+        const section = line.item_type ? DISPENSE_SECTION[line.item_type] : undefined;
+        if (!section || line.is_manual) continue;
+        await this.repo.insertDispenseRecord(
+          {
+            organizationId: ctx.organizationId,
+            clinicClientId: client.id,
+            section,
+            title: line.name,
+            recordDate: ctx.input.saleDate,
+            batchNo: line.batch_no,
+            quantity: line.quantity,
+            receiptLineId: line.id,
+            shared: isSectionVisibleToClient(client.kind, sections, section),
+            createdByUserId: ctx.actor.principal.userId,
+            createdByName: ctx.author,
+          },
+          tx,
+        );
+      }
+    }
+
+    await this.audit.record(
+      {
+        action: SalesAuditAction.RECEIPT_CREATED,
+        entityType: SalesAuditEntity.RECEIPT,
+        entityId: ctx.receiptId,
+        actorUserId: ctx.actor.principal.userId,
+        metadata: {
+          organizationId: ctx.organizationId,
+          receiptNo,
+          clientId: client?.id ?? null,
+          total: str(total),
+          paid: str(paid),
+          debt: str(debt),
+          lines: lines.length,
+          currency: ctx.currency,
+          ...(ctx.customerName && !client ? { unnamedCustomer: true } : {}),
+          ...(ctx.replacesReceiptId ? { replacesReceiptId: ctx.replacesReceiptId } : {}),
+        },
+        context: ctx.actor.context,
+      },
+      tx,
+    );
+    return posted;
+  }
+
+  /** Void bookkeeping shared by "حذف" (refund = what was paid on the value left). */
+  private async voidInTx(
+    tx: Knex.Transaction,
+    receipt: ReceiptRow,
+    reason: string,
+    actor: SalesActor,
+    author: string,
+    refundFor: (credit: bigint) => bigint,
+  ): Promise<{
+    posted: { entry: EntryRow; client: ClinicClient } | null;
+    credit: bigint;
+    refund: bigint;
+    restockedLines: number;
+  }> {
+    const lines = await this.repo.listLines([receipt.id], tx);
+    const restockedLines = await this.restockInTx(tx, receipt, lines, actor, author);
+    const credit = await this.creditInTx(tx, receipt, author, actor, reason);
+    const refund = refundFor(credit.amount);
+    await this.repo.markVoided(
+      receipt.id,
+      {
+        byUserId: actor.principal.userId,
+        byName: author,
+        reason: reason.trim(),
+        credit: credit.amount,
+        refund,
+        ledgerEntryId: credit.posted?.entry.id ?? null,
+      },
+      tx,
+    );
+    return { posted: credit.posted, credit: credit.amount, refund, restockedLines };
+  }
+
+  /**
+   * Put every un-returned stock quantity of a voided receipt back on its batch
+   * (sorted → stable lock order) and mark its dispensing records returned.
+   * Returns how many lines went back to stock.
+   */
+  private async restockInTx(
+    tx: Knex.Transaction,
+    receipt: ReceiptRow,
+    lines: ReceiptLineRow[],
+    actor: SalesActor,
+    author: string,
+  ): Promise<number> {
+    const open = lines
+      .map((l) => ({ l, qty: l.quantity - Number(l.returned_quantity ?? 0) }))
+      .filter((x) => !x.l.is_manual && x.qty > 0)
+      .sort((a, b) => (a.l.batch_id ?? '').localeCompare(b.l.batch_id ?? ''));
+    let restocked = 0;
+    for (const { l, qty } of open) {
+      // The dispensing record shows the quantity as returned (never deleted).
+      await this.repo.addDispenseReturn(l.id, qty, actor.principal.userId, tx);
+      const batch =
+        l.batch_id && l.item_id
+          ? await this.repo.lockBatch(receipt.organization_id, l.batch_id, tx)
+          : null;
+      if (!batch || !l.item_id) continue;
+      const after = batch.quantity + qty;
+      await this.repo.setBatchQuantity(batch.id, after, tx);
+      await this.repo.insertMovement(
+        {
+          organizationId: receipt.organization_id,
+          itemId: l.item_id,
+          batchId: batch.id,
+          itemName: l.name,
+          batchNo: batch.batch_no,
+          kind: 'SALE_VOID',
+          quantityDelta: qty,
+          balanceAfter: after,
+          receiptId: receipt.id,
+          createdByUserId: actor.principal.userId,
+          createdByName: author,
+        },
+        tx,
+      );
+      restocked += 1;
+    }
+    return restocked;
+  }
+
+  /**
+   * Credit what is still owed on a voided receipt: its charge minus what its
+   * returns already credited, capped at the account balance (never a negative
+   * balance — the excess was paid and is a refund).
+   */
+  private async creditInTx(
+    tx: Knex.Transaction,
+    receipt: ReceiptRow,
+    author: string,
+    actor: SalesActor,
+    reason: string,
+  ): Promise<{ amount: bigint; posted: { entry: EntryRow; client: ClinicClient } | null }> {
+    if (!receipt.client_id || !receipt.ledger_entry_id) return { amount: 0n, posted: null };
+    const returns = await this.repo.listReturns(receipt.organization_id, {
+      receiptIds: [receipt.id],
+      page: 1,
+      pageSize: 100,
+    });
+    const credited = returns.items.reduce((a, r) => a + num(r.debt_credit), 0n);
+    const debt = num(receipt.debt_amount);
+    const outstanding = debt > credited ? debt - credited : 0n;
+    if (outstanding === 0n) return { amount: 0n, posted: null };
+    const balance = await this.accounts.balanceInTx(tx, receipt.organization_id, receipt.client_id);
+    const amount = outstanding < balance ? outstanding : balance;
+    if (amount === 0n) return { amount: 0n, posted: null };
+    const posted = await this.accounts.postSourcedInTx(
+      tx,
+      receipt.organization_id,
+      receipt.client_id,
+      {
+        type: 'ADJUSTMENT',
+        amount,
+        entryDate: businessToday(),
+        description: `إلغاء وصل #${receipt.receipt_no}`,
+        internalNote: reason.trim(),
+        requestId: randomUUID(),
+        source: { type: 'SALE_VOID', id: receipt.id },
+      },
+      { actorUserId: actor.principal.userId, context: actor.context },
+      author,
+    );
+    return { amount, posted };
   }
 
   async listReceipts(
@@ -493,6 +833,7 @@ export class SalesService {
           throw new NotFoundError('Receipt not found');
         }
         const receipt = (await this.repo.findReceipt(organizationId, receiptId, tx))!;
+        if (receipt.voided_at) throw this.alreadyVoided();
         if (input.returnDate > today || input.returnDate < receipt.sale_date) {
           throw new BadRequestError('The return date must be between the sale date and today', {
             details: [{ path: 'returnDate', message: receipt.sale_date, rule: 'range' }],
@@ -720,6 +1061,9 @@ export class SalesService {
           returnedTotal: s.returnedTotal,
           paymentMethod: s.paymentMethod,
           dueDate: s.dueDate,
+          customerName: s.customerName,
+          currency: s.currency,
+          voidedAt: s.voided?.at ?? null,
           lines: lines
             .filter((l) => l.receipt_id === r.id)
             .map((l) => ({
@@ -810,6 +1154,36 @@ export class SalesService {
     }
   }
 
+  private assertSaleDate(saleDate: string): void {
+    if (saleDate > businessToday()) {
+      throw new BadRequestError('The sale date cannot be in the future', {
+        details: [{ path: 'saleDate', message: 'future', rule: 'maxToday' }],
+      });
+    }
+  }
+
+  private async authorName(actor: SalesActor): Promise<string> {
+    return (await this.clients.userDisplayName(actor.principal.userId)) ?? actor.principal.userId;
+  }
+
+  /** The buyer: a client of this organization, or a typed name ("بدون اسم"), or nobody. */
+  private async buyer(
+    organizationId: string,
+    input: CreateReceiptInput,
+  ): Promise<{ client: ClinicClient | null; customerName: string | null }> {
+    if (input.clientId) {
+      const client = await this.clients.findInClinic(organizationId, input.clientId);
+      return { client, customerName: await this.displayName(organizationId, client) };
+    }
+    return { client: null, customerName: input.customerName?.trim() || null };
+  }
+
+  private alreadyVoided(): ConflictError {
+    return new ConflictError('This receipt was deleted or corrected', {
+      code: ErrorCode.SALE_RECEIPT_VOIDED,
+    });
+  }
+
   /** Transaction-scoped advisory lock on (organization, request id). */
   private async lockRequest(
     tx: Knex.Transaction,
@@ -862,12 +1236,33 @@ export class SalesService {
       total: str(num(r.total)),
       paidAmount: str(num(r.paid_amount)),
       debtAmount: str(num(r.debt_amount)),
-      remaining: str(r.ledger_entry_id ? (remaining.get(r.ledger_entry_id) ?? 0n) : 0n),
+      // A voided receipt owes nothing (its debt was credited or refunded).
+      remaining: str(
+        r.ledger_entry_id && !r.voided_at ? (remaining.get(r.ledger_entry_id) ?? 0n) : 0n,
+      ),
       returnedTotal: str(num(r.returned_total ?? 0)),
       paymentMethod: r.payment_method,
       dueDate: r.due_date,
       createdByName: r.created_by_name,
       createdAt: r.created_at.toISOString(),
+      currency: r.currency ?? 'IQD',
+      voided: r.voided_at
+        ? {
+            at: r.voided_at.toISOString(),
+            byName: r.voided_by_name ?? '',
+            reason: r.void_reason ?? '',
+            debtCredit: str(num(r.void_credit)),
+            refund: str(num(r.void_refund)),
+          }
+        : null,
+      replaces:
+        r.replaces_receipt_id && r.replaces_receipt_no != null
+          ? { id: r.replaces_receipt_id, receiptNo: Number(r.replaces_receipt_no) }
+          : null,
+      replacedBy:
+        r.replaced_by_receipt_id && r.replaced_by_receipt_no != null
+          ? { id: r.replaced_by_receipt_id, receiptNo: Number(r.replaced_by_receipt_no) }
+          : null,
     };
   }
 

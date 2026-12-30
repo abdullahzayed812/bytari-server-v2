@@ -266,10 +266,16 @@ export interface FinanceAlertDTO {
   /** DATE (slice C, offices): the customer's name and the appointment time. */
   clientName?: string | null;
   time?: string | null;
+  /** `KIND:id` — what "تحديد كمقروء" sends back. */
+  key: string;
+  /** Marked read by the caller, and unchanged since (same flags + date). */
+  read: boolean;
 }
 
 export interface FinanceAlertsDTO {
   total: number;
+  /** The caller's unread alerts — the dashboard badge. */
+  unread: number;
   stock: FinanceAlertDTO[];
   clientDues: FinanceAlertDTO[];
   supplierDues: FinanceAlertDTO[];

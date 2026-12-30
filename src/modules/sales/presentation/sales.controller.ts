@@ -6,12 +6,14 @@ import { validatedBody, validatedParams, validatedQuery } from '../../../shared/
 import { auditContextFromRequest } from '../../audit/audit-context.js';
 import { requireAuth } from '../../auth/authenticate.middleware.js';
 import type { InventoryService, SalesActor } from '../application/inventory.service.js';
-import type { SalesService } from '../application/sales.service.js';
+import type { SaleLineInput, SalesService } from '../application/sales.service.js';
 import type {
   AddBatchBody,
   CorrectStockBody,
   CreateItemBody,
   CreateReceiptBody,
+  ReissueReceiptBody,
+  VoidReceiptBody,
   CreateReturnBody,
   ImageUploadBody,
   ItemsQuery,
@@ -173,28 +175,35 @@ export class SalesController {
     const body = validatedBody<CreateReceiptBody>(req);
     const { receipt, created } = await this.sales.createReceipt(
       organizationId,
-      {
-        ...body,
-        lines: body.lines.map((l) =>
-          l.manual
-            ? {
-                manual: true,
-                name: l.name,
-                unit: l.unit ?? null,
-                quantity: l.quantity,
-                unitPrice: l.unitPrice,
-              }
-            : {
-                itemId: l.itemId,
-                batchId: l.batchId,
-                quantity: l.quantity,
-                unitPrice: l.unitPrice,
-              },
-        ),
-      },
+      { ...body, lines: toLineInputs(body.lines) },
       this.actor(req),
     );
     sendSuccess(res, receipt, created ? StatusCodes.CREATED : StatusCodes.OK);
+  };
+
+  reissueReceipt = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, receiptId } = validatedParams<ReceiptParams>(req);
+    const body = validatedBody<ReissueReceiptBody>(req);
+    const { receipt, created } = await this.sales.reissueReceipt(
+      organizationId,
+      receiptId,
+      { ...body, lines: toLineInputs(body.lines) },
+      this.actor(req),
+    );
+    sendSuccess(res, receipt, created ? StatusCodes.CREATED : StatusCodes.OK);
+  };
+
+  voidReceipt = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId, receiptId } = validatedParams<ReceiptParams>(req);
+    sendSuccess(
+      res,
+      await this.sales.voidReceipt(
+        organizationId,
+        receiptId,
+        validatedBody<VoidReceiptBody>(req),
+        this.actor(req),
+      ),
+    );
   };
 
   createReturn = async (req: Request, res: Response): Promise<void> => {
@@ -247,4 +256,23 @@ export class SalesController {
     const { items, total } = await this.sales.viewerItems(requireAuth(req).userId, relationId, q);
     sendSuccess(res, items, StatusCodes.OK, pageMeta(q.page, q.pageSize, total));
   };
+}
+
+function toLineInputs(lines: CreateReceiptBody['lines']): SaleLineInput[] {
+  return lines.map((l) =>
+    l.manual
+      ? {
+          manual: true,
+          name: l.name,
+          unit: l.unit ?? null,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+        }
+      : {
+          itemId: l.itemId,
+          batchId: l.batchId,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+        },
+  );
 }

@@ -29,6 +29,7 @@ import {
   expenseParamsSchema,
   expensesQuerySchema,
   journalQuerySchema,
+  markAlertsReadBodySchema,
   orgParamsSchema,
   purchaseParamsSchema,
   purchaseReturnsQuerySchema,
@@ -216,6 +217,17 @@ export function createOrgFinanceRouter(c: Container): Router {
     anyOf(ALERT_PERMISSIONS),
     activeSubscription,
     asyncHandler(ctrl.alerts),
+  );
+  // "تحديد كمقروء" / "تحديد الكل كمقروء" — the caller's own read marks.
+  r.post(
+    `${base}/finance/alerts/read`,
+    c.authenticate,
+    validate({ params: orgParamsSchema, body: markAlertsReadBodySchema }),
+    withOrganization,
+    withSalesOrg,
+    anyOf(ALERT_PERMISSIONS),
+    activeSubscription,
+    asyncHandler(ctrl.markAlertsRead),
   );
   // "السجلات" — each movement kind filtered by its own read permission.
   r.get(

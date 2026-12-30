@@ -5,6 +5,7 @@ import type {
   DoseResult,
   DoseRule,
 } from '../../sales/domain/dose.js';
+import type { ReceiptCurrency } from '../../sales/domain/sales.constants.js';
 import type { OfficeEntryKind, ReceiptColors, ReceiptTemplate } from './org-tools.constants.js';
 
 export interface DoseCalculationRow {
@@ -51,12 +52,15 @@ export interface ReceiptSettingsRow {
   secondary_color: string;
   soft_color: string;
   bg_color: string;
+  currency: ReceiptCurrency;
   logo_key: string | null;
   updated_at: Date;
 }
 
 export interface ReceiptSettingsDTO extends ReceiptColors {
   template: ReceiptTemplate;
+  /** "عملة الوصل" — applied to new receipts (each receipt keeps its own). */
+  currency: ReceiptCurrency;
   /** The custom receipt logo; null → the organization's own logo. */
   logoUrl: string | null;
   hasCustomLogo: boolean;

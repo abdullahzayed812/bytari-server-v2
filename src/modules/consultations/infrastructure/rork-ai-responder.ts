@@ -3,27 +3,44 @@ import type { MessageSource, ThreadKind } from '../domain/thread.constants.js';
 import type { AiResponderPort } from '../application/ai-responder.port.js';
 
 /**
- * {@link AiResponderPort} backed by the Rork text-LLM toolkit.
+ * {@link AiResponderPort} backed by the Rork AI toolkit, **v2** (an
+ * OpenAI-compatible chat-completions gateway):
  *
- *   POST <url>
- *   Content-Type: application/json          (no auth — public proxy)
- *   { "messages": [ { "role": "system" | "user" | "assistant", "content": string } ] }
- *   → 200 { "completion": string }
- *   → 400 { "error": "Invalid request body" }
- *   → 5xx { "error": "Internal server error" }
+ *   POST https://toolkit.rork.com/v2/vercel/v1/chat/completions
+ *   Authorization: Bearer rork_sk_…          (project secret — backend only)
+ *   Content-Type: application/json
+ *   { "model": "anthropic/claude-haiku-5.5", "messages": [ { role, content } ] }
+ *   → 200 { "choices": [ { "message": { "content": string } } ] }
+ *   → 401 { "error": "Invalid secret key" | "Missing or invalid Authorization header" }
+ *
+ * The old keyless v1 endpoint (`/text/llm/`) now answers
+ * `410 { code: "V1_TOOLKIT_DEPRECATED" }` — that is why AI replies stopped.
  *
  * Contract obligations inherited from the port:
  *  - called AFTER the thread transaction commits;
  *  - returns the reply text, or `null` to post no AI message;
- *  - MAY throw — the caller logs and swallows, leaving the thread intact;
- *  - never receives or returns credentials (there are none for this endpoint).
- *
- * The endpoint URL is the only configuration ({@link RorkAiResponderOptions});
- * it stays on the backend and is never shipped to the mobile client.
+ *  - MAY throw — the caller logs the error, leaving the thread intact;
+ *  - the secret never leaves the backend and is never logged or thrown.
  */
 export interface RorkAiResponderOptions {
   url: string;
   timeoutMs: number;
+  /** `rork_sk_…` project secret. Missing → every call fails with a clear error. */
+  apiKey?: string | null;
+  /** Gateway model id (`provider/model`). */
+  model: string;
+}
+
+/** Thrown when the provider cannot be called or answers with an error. */
+export class AiProviderError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null = null,
+    readonly providerCode: string | null = null,
+  ) {
+    super(message);
+    this.name = 'AiProviderError';
+  }
 }
 
 export interface LlmMessage {
@@ -109,36 +126,102 @@ export class RorkAiResponder implements AiResponderPort {
     instruction?: string | null;
     conversationInstruction?: string | null;
   }): Promise<string | null> {
-    const history: LlmMessage[] = input.messages
-      .map((m) => ({ role: toRole(m.source), content: m.body.trim() }))
-      .filter((m) => m.content.length > 0);
+    const history = toChatHistory(input.messages);
 
-    // Nothing to respond to — skip the call (the endpoint 500s on an empty set).
+    // Nothing to respond to — skip the call.
     if (!history.some((m) => m.role === 'user')) return null;
 
-    const payload: { messages: LlmMessage[] } = {
-      // Built-in safety priming first; the Admin's global + per-conversation
-      // instructions follow it and can shape but never remove it.
-      messages: [...buildSystemMessages(input), ...history],
+    if (!this.opts.apiKey) {
+      throw new AiProviderError(
+        'AI_TOOLKIT_API_KEY is not configured — the Rork v2 toolkit requires a rork_sk_ secret',
+      );
+    }
+
+    // One leading system message: the built-in safety priming first, then the
+    // Admin's global + per-conversation instructions (they shape, never remove it).
+    const system = buildSystemMessages(input)
+      .map((m) => m.content)
+      .join('\n\n');
+    const payload = {
+      model: this.opts.model,
+      messages: [{ role: 'system', content: system }, ...history],
     };
 
     const res = await fetch(this.opts.url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${this.opts.apiKey}`,
+      },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(this.opts.timeoutMs),
     });
 
     if (!res.ok) {
-      throw new Error(`rork ai responder responded ${res.status}`);
+      const detail = await readErrorDetail(res);
+      throw new AiProviderError(
+        `rork ai responder responded ${res.status}${detail.message ? `: ${detail.message}` : ''}`,
+        res.status,
+        detail.code,
+      );
     }
 
-    const json = (await res.json()) as { completion?: unknown };
-    const text = typeof json.completion === 'string' ? json.completion.trim() : '';
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+    };
+    const content = json.choices?.[0]?.message?.content;
+    const text = typeof content === 'string' ? content.trim() : '';
     if (text.length === 0) {
       this.log.warn({ threadId: input.threadId }, 'rork ai responder returned an empty completion');
       return null;
     }
     return text;
+  }
+}
+
+/**
+ * Thread messages → chat turns the gateway accepts for every provider:
+ * SYSTEM notices (status changes) are app chrome, not conversation, so they
+ * are dropped; leading responder messages are dropped (the first turn must be
+ * the user's); consecutive same-role turns are merged.
+ */
+export function toChatHistory(
+  messages: Array<{ source: MessageSource; body: string }>,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const out: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const m of messages) {
+    const content = m.body.trim();
+    if (!content) continue;
+    const role = toRole(m.source);
+    if (role === 'system') continue;
+    if (out.length === 0 && role !== 'user') continue;
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content = `${last.content}\n\n${content}`;
+    else out.push({ role, content });
+  }
+  return out;
+}
+
+/** Provider error body → short, secret-free detail for logs. */
+async function readErrorDetail(
+  res: Response,
+): Promise<{ message: string | null; code: string | null }> {
+  try {
+    const body = (await res.json()) as { error?: unknown; code?: unknown };
+    const err = body.error;
+    const message =
+      typeof err === 'string'
+        ? err
+        : err &&
+            typeof err === 'object' &&
+            typeof (err as { message?: unknown }).message === 'string'
+          ? (err as { message: string }).message
+          : null;
+    return {
+      message: message ? message.slice(0, 300) : null,
+      code: typeof body.code === 'string' ? body.code : null,
+    };
+  } catch {
+    return { message: null, code: null };
   }
 }

@@ -1,5 +1,5 @@
 import type { DoseConcUnit, DoseRule, DoseRuleIssue } from './dose.js';
-import type { ItemType, MovementKind, PaymentMethod } from './sales.constants.js';
+import type { ItemType, MovementKind, PaymentMethod, ReceiptCurrency } from './sales.constants.js';
 
 // ---------------------------------------------------------------------------
 // rows (as `pg` returns them; numeric → string)
@@ -91,8 +91,22 @@ export interface ReceiptRow {
   created_by_user_id: string | null;
   created_by_name: string;
   created_at: Date;
+  currency: ReceiptCurrency;
+  voided_at: Date | null;
+  voided_by_user_id: string | null;
+  voided_by_name: string | null;
+  void_reason: string | null;
+  void_credit: string | null;
+  void_refund: string | null;
+  void_ledger_entry_id: string | null;
+  replaces_receipt_id: string | null;
   /** Aggregate: Σ return totals of this receipt. */
   returned_total?: string | null;
+  /** Aggregate: the receipt this one replaced (its number). */
+  replaces_receipt_no?: number | null;
+  /** Aggregate: the corrected receipt that replaced this one. */
+  replaced_by_receipt_id?: string | null;
+  replaced_by_receipt_no?: number | null;
   line_count?: number | string;
 }
 
@@ -263,6 +277,23 @@ export interface ReceiptSummaryDTO {
   dueDate: string | null;
   createdByName: string;
   createdAt: string;
+  /** "عملة الوصل" this receipt was issued in. */
+  currency: ReceiptCurrency;
+  /** Set once the receipt was deleted (voided) or corrected. */
+  voided: ReceiptVoidDTO | null;
+  /** "تعديل": the receipt this one corrects / the one that corrected it. */
+  replaces: { id: string; receiptNo: number } | null;
+  replacedBy: { id: string; receiptNo: number } | null;
+}
+
+export interface ReceiptVoidDTO {
+  at: string;
+  byName: string;
+  reason: string;
+  /** Debt credited back to the client's account. */
+  debtCredit: string;
+  /** What was paid and is owed back to the customer. */
+  refund: string;
 }
 
 export interface ReturnLineDTO {
@@ -319,6 +350,7 @@ export type ViewerItemDTO = Omit<ClientItemDTO, 'unitCost'>;
 /** The seller's receipt template (slice C "إعدادات الوصل"); `logoUrl` null → the org logo. */
 export interface ReceiptThemeDTO {
   template: string;
+  currency: ReceiptCurrency;
   lineColor: string;
   secondaryColor: string;
   softColor: string;
@@ -338,6 +370,10 @@ export interface ViewerReceiptDTO {
   returnedTotal: string;
   paymentMethod: PaymentMethod;
   dueDate: string | null;
+  customerName: string | null;
+  currency: ReceiptCurrency;
+  /** The seller deleted (voided) this receipt; kept so the client's history stays complete. */
+  voidedAt: string | null;
   lines: Array<{
     name: string;
     unit: string | null;

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { paginationQuerySchema } from '../../../shared/http/pagination.js';
 import { dateOnlySchema } from '../../../shared/validation/date-only.js';
 import { DOSE_MODES, dosePositive } from '../../sales/domain/dose.js';
+import { RECEIPT_CURRENCIES } from '../../sales/domain/sales.constants.js';
 import { RECEIPT_TEMPLATES } from '../domain/org-tools.constants.js';
 
 export const orgParamsSchema = z.object({ organizationId: z.string().uuid() });
@@ -47,6 +48,8 @@ export const receiptSettingsBodySchema = z
     secondaryColor: hex,
     softColor: hex,
     bgColor: hex,
+    /** "عملة الوصل"; omitted = keep the current one. */
+    currency: z.enum(RECEIPT_CURRENCIES).optional(),
     /** Omitted = keep the current logo; null = back to the organization logo. */
     logoKey: z.string().min(1).max(500).nullable().optional(),
   })

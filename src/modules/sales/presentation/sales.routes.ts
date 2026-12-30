@@ -30,11 +30,13 @@ import {
   pageQuerySchema,
   receiptParamsSchema,
   receiptsQuerySchema,
+  reissueReceiptBodySchema,
   returnsQuerySchema,
   sellableQuerySchema,
   updateItemBodySchema,
   viewerItemsQuerySchema,
   viewerParamsSchema,
+  voidReceiptBodySchema,
 } from './sales.schemas.js';
 
 /** MUST run after `withOrganization` — only clinics and veterinary offices keep stock and receipts. */
@@ -176,6 +178,22 @@ export function createOrgSalesRouter(c: Container): Router {
     validate({ params: receiptParamsSchema }),
     ...gate(SalePermission.READ),
     asyncHandler(ctrl.getReceipt),
+  );
+  // "تعديل الوصل" / "حذف الوصل" — never an UPDATE / DELETE of the receipt: a
+  // void (+ a corrected receipt), history kept. Owner / explicit grant only.
+  r.post(
+    `${sales}/receipts/:receiptId/reissue`,
+    c.authenticate,
+    validate({ params: receiptParamsSchema, body: reissueReceiptBodySchema }),
+    ...gate(SalePermission.EDIT),
+    asyncHandler(ctrl.reissueReceipt),
+  );
+  r.post(
+    `${sales}/receipts/:receiptId/void`,
+    c.authenticate,
+    validate({ params: receiptParamsSchema, body: voidReceiptBodySchema }),
+    ...gate(SalePermission.DELETE),
+    asyncHandler(ctrl.voidReceipt),
   );
   r.post(
     `${sales}/receipts/:receiptId/returns`,

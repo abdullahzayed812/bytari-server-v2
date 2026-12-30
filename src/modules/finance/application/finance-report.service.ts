@@ -145,7 +145,7 @@ export class FinanceReportService {
     const today = businessToday();
     const until = addDays(today, DUE_SOON_DAYS);
 
-    const stock: FinanceAlertDTO[] = [];
+    const stock: RawAlert[] = [];
     if (InventoryService.has(caps, InventoryPermission.READ)) {
       const { items } = await this.inventory.list(organizationId, principal, {
         status: 'alerts',
@@ -175,7 +175,7 @@ export class FinanceReportService {
       }
     }
 
-    const clientDues: FinanceAlertDTO[] = [];
+    const clientDues: RawAlert[] = [];
     if (InventoryService.has(caps, ClientAccountPermission.READ)) {
       for (const d of await this.repo.clientDues(organizationId, until, ALERT_ROWS)) {
         clientDues.push({
@@ -194,7 +194,7 @@ export class FinanceReportService {
       }
     }
 
-    const supplierDues: FinanceAlertDTO[] = [];
+    const supplierDues: RawAlert[] = [];
     if (InventoryService.has(caps, SupplierPermission.READ)) {
       for (const d of await this.repo.supplierDues(organizationId, until, ALERT_ROWS)) {
         supplierDues.push({
@@ -213,7 +213,7 @@ export class FinanceReportService {
       }
     }
 
-    const dates: FinanceAlertDTO[] = [];
+    const dates: RawAlert[] = [];
     if (
       organizationType === 'VETERINARY_OFFICE' &&
       InventoryService.has(caps, OFFICE_CUSTOMER_READ)
@@ -237,12 +237,62 @@ export class FinanceReportService {
       }
     }
 
+    const reads = await this.repo.alertReads(organizationId, principal.userId);
+    const decorate = (list: RawAlert[]): FinanceAlertDTO[] =>
+      list.map((a) => {
+        const key = alertKey(a);
+        return { ...a, key, read: reads.get(key) === alertFingerprint(a) };
+      });
+    const groups = {
+      stock: decorate(stock),
+      clientDues: decorate(clientDues),
+      supplierDues: decorate(supplierDues),
+      dates: decorate(dates),
+    };
+    const all = [...groups.stock, ...groups.clientDues, ...groups.supplierDues, ...groups.dates];
     return {
-      total: stock.length + clientDues.length + supplierDues.length + dates.length,
-      stock,
-      clientDues,
-      supplierDues,
-      dates,
+      total: all.length,
+      unread: all.filter((a) => !a.read).length,
+      ...groups,
     };
   }
+
+  /**
+   * "تحديد كمقروء" / "تحديد الكل كمقروء": recomputes the caller's own alerts
+   * (so only alerts they can see are marked, at their CURRENT fingerprint) and
+   * records the marks. `keys` absent = every alert shown. Unknown keys (an
+   * alert that cleared meanwhile) are ignored. Returns the refreshed centre.
+   */
+  async markAlertsRead(
+    organizationId: string,
+    principal: AuthPrincipal,
+    organizationType: string,
+    keys: string[] | null,
+  ): Promise<FinanceAlertsDTO> {
+    const current = await this.alerts(organizationId, principal, organizationType);
+    const all = [
+      ...current.stock,
+      ...current.clientDues,
+      ...current.supplierDues,
+      ...current.dates,
+    ];
+    const wanted = keys ? new Set(keys) : null;
+    const marks = all
+      .filter((a) => !wanted || wanted.has(a.key))
+      .map((a) => ({ key: a.key, fingerprint: alertFingerprint(a) }));
+    await this.repo.markAlertsRead(organizationId, principal.userId, marks, wanted === null);
+    return this.alerts(organizationId, principal, organizationType);
+  }
 }
+
+type RawAlert = Omit<FinanceAlertDTO, 'key' | 'read'>;
+
+/** Stable identity of a computed alert. */
+export const alertKey = (a: Pick<FinanceAlertDTO, 'kind' | 'id'>): string => `${a.kind}:${a.id}`;
+
+/**
+ * What a "read" mark is bound to: the alert's condition (flags) and its date.
+ * Low → out, due soon → overdue, or a new expiry / due date makes it unread.
+ */
+export const alertFingerprint = (a: Pick<FinanceAlertDTO, 'flags' | 'date'>): string =>
+  `${[...a.flags].sort().join(',')}|${a.date ?? ''}`.slice(0, 200);

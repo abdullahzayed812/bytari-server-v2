@@ -30,6 +30,17 @@ const csv = z.string().transform((v) =>
 );
 
 /** Present + non-empty after trimming. */
+/** Rork toolkit v2 chat-completions endpoint (OpenAI-compatible). */
+export const AI_TOOLKIT_V2_URL = 'https://toolkit.rork.com/v2/vercel/v1/chat/completions';
+
+/**
+ * The keyless v1 endpoint (`…/text/llm/`) now answers 410 for every call, so a
+ * deployment still configured with it is moved to v2 instead of failing silently.
+ */
+export function resolveAiToolkitUrl(url: string): string {
+  return /toolkit\.rork\.com\/text\/llm\/?$/i.test(url) ? AI_TOOLKIT_V2_URL : url;
+}
+
 function isSet(value: string | undefined): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
@@ -144,12 +155,16 @@ const envSchema = z
     EMAIL_FROM: z.string().optional(),
 
     // --- AI responder for Consultations / Inquiries --------------------
-    // Backend-only. The endpoint below is a keyless public proxy; there is no
-    // secret to configure. Per-kind on/off still lives in `ai_settings`
-    // (admin-managed) — this only controls WHICH provider the backend calls.
-    // Set AI_TOOLKIT_ENABLED=false to force the no-op provider regardless.
+    // Backend-only. Rork toolkit v2 (OpenAI-compatible chat completions),
+    // authenticated with the project's `rork_sk_` secret. The keyless v1
+    // endpoint (`/text/llm/`) was retired upstream (410 V1_TOOLKIT_DEPRECATED);
+    // a configured v1 URL is mapped to the v2 default below. Per-kind on/off
+    // still lives in `ai_settings` (admin-managed) — this only controls WHICH
+    // provider the backend calls. AI_TOOLKIT_ENABLED=false forces the no-op one.
     AI_TOOLKIT_ENABLED: booleanFromString.default('true'),
-    AI_TOOLKIT_URL: z.string().url().default('https://toolkit.rork.com/text/llm/'),
+    AI_TOOLKIT_URL: z.string().url().default(AI_TOOLKIT_V2_URL),
+    AI_TOOLKIT_API_KEY: z.string().trim().optional(),
+    AI_TOOLKIT_MODEL: z.string().trim().min(1).default('anthropic/claude-haiku-5.5'),
     AI_TOOLKIT_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(20_000),
 
     // --- Subscriptions ---------------------------------------------------
@@ -311,8 +326,10 @@ const envSchema = z
         // `enabled` only picks the provider; the per-kind `ai_settings` flags
         // still gate whether a reply is actually generated.
         enabled: env.AI_TOOLKIT_ENABLED,
-        toolkitUrl: env.AI_TOOLKIT_URL,
+        toolkitUrl: resolveAiToolkitUrl(env.AI_TOOLKIT_URL),
         toolkitTimeoutMs: env.AI_TOOLKIT_TIMEOUT_MS,
+        apiKey: isSet(env.AI_TOOLKIT_API_KEY) ? env.AI_TOOLKIT_API_KEY : null,
+        model: env.AI_TOOLKIT_MODEL,
       },
       auth: {
         jwt: {

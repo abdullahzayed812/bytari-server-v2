@@ -168,3 +168,9 @@ export const journalQuerySchema = paginationQuerySchema.extend({
   kind: z.enum(JOURNAL_KINDS).optional(),
 });
 export type JournalQuery = z.infer<typeof journalQuerySchema>;
+
+/** "تحديد كمقروء" (`keys`) / "تحديد الكل كمقروء" (no `keys`). */
+export const markAlertsReadBodySchema = z
+  .object({ keys: z.array(z.string().trim().min(1).max(80)).min(1).max(200).optional() })
+  .strict();
+export type MarkAlertsReadBody = z.infer<typeof markAlertsReadBodySchema>;

@@ -5,6 +5,7 @@ import {
   DEFAULT_LOW_STOCK_THRESHOLD,
   type ItemType,
   type MovementKind,
+  type ReceiptCurrency,
 } from '../domain/sales.constants.js';
 import type {
   BatchRow,
@@ -97,6 +98,9 @@ export interface ReceiptInsert {
   requestId: string;
   createdByUserId: string;
   createdByName: string;
+  currency: ReceiptCurrency;
+  /** "تعديل الوصل": the voided receipt this corrected one replaces. */
+  replacesReceiptId?: string | null;
 }
 
 export interface ReceiptLineInsert {
@@ -490,6 +494,15 @@ export class SalesRepository {
       db.raw(
         `(SELECT COALESCE(SUM(t.total), 0) FROM ${RETURNS} t WHERE t.receipt_id = r.id) AS returned_total`,
       ),
+      db.raw(
+        `(SELECT o.receipt_no FROM ${RECEIPTS} o WHERE o.id = r.replaces_receipt_id) AS replaces_receipt_no`,
+      ),
+      db.raw(
+        `(SELECT n.id FROM ${RECEIPTS} n WHERE n.replaces_receipt_id = r.id) AS replaced_by_receipt_id`,
+      ),
+      db.raw(
+        `(SELECT n.receipt_no FROM ${RECEIPTS} n WHERE n.replaces_receipt_id = r.id) AS replaced_by_receipt_no`,
+      ),
     );
   }
 
@@ -534,6 +547,8 @@ export class SalesRepository {
       search?: string;
       clientId?: string;
       withDebt?: boolean;
+      /** Hide voided receipts (default: shown, marked). */
+      activeOnly?: boolean;
       from?: string;
       to?: string;
       page: number;
@@ -541,6 +556,7 @@ export class SalesRepository {
     },
   ): Promise<{ items: ReceiptRow[]; total: number }> {
     const q = this.receiptBase(this.db).where('r.organization_id', organizationId);
+    if (f.activeOnly || f.withDebt) q.whereNull('r.voided_at');
     if (f.clientId) q.where('r.client_id', f.clientId);
     if (f.withDebt) q.where('r.debt_amount', '>', 0);
     if (f.from) q.where('r.sale_date', '>=', f.from);
@@ -586,7 +602,34 @@ export class SalesRepository {
       request_id: input.requestId,
       created_by_user_id: input.createdByUserId,
       created_by_name: input.createdByName,
+      currency: input.currency,
+      replaces_receipt_id: input.replacesReceiptId ?? null,
     });
+  }
+
+  /** "حذف الوصل": the one allowed change of a receipt row (the trigger enforces "once"). */
+  async markVoided(
+    receiptId: string,
+    v: {
+      byUserId: string;
+      byName: string;
+      reason: string;
+      credit: bigint;
+      refund: bigint;
+      ledgerEntryId: string | null;
+    },
+    trx: Knex.Transaction,
+  ): Promise<void> {
+    const n = await trx(RECEIPTS).where({ id: receiptId }).whereNull('voided_at').update({
+      voided_at: trx.fn.now(),
+      voided_by_user_id: v.byUserId,
+      voided_by_name: v.byName,
+      void_reason: v.reason,
+      void_credit: v.credit.toString(),
+      void_refund: v.refund.toString(),
+      void_ledger_entry_id: v.ledgerEntryId,
+    });
+    if (n !== 1) throw new Error('receipt already voided');
   }
 
   async insertLines(
@@ -655,6 +698,8 @@ export class SalesRepository {
       'r.client_id': clientId,
       'l.is_manual': false,
     });
+    // A deleted (voided) receipt's materials no longer count as bought.
+    q.whereNull('r.voided_at');
     if (filter.since) q.where('r.created_at', '>=', filter.since);
     if (filter.from) q.where('r.sale_date', '>=', filter.from);
     if (filter.to) q.where('r.sale_date', '<=', filter.to);

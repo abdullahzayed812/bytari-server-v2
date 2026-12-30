@@ -77,13 +77,13 @@ const JOURNAL_COLUMNS =
 const JOURNAL_SOURCES: Record<JournalKind, string> = {
   SALE: `SELECT 'SALE' AS kind, r.id, r.sale_date AS entry_date, r.receipt_no AS doc_no,
                 COALESCE(c.display_name, r.customer_name) AS party, r.note AS description,
-                r.total AS amount, r.client_id AS ref_id, false AS reversed,
+                r.total AS amount, r.client_id AS ref_id, (r.voided_at IS NOT NULL) AS reversed,
                 r.created_by_name, r.created_at
            FROM sales_receipts r LEFT JOIN clinic_clients c ON c.id = r.client_id
           WHERE r.organization_id = ?`,
   SALE_RETURN: `SELECT 'SALE_RETURN', x.id, x.return_date, x.return_no,
                        COALESCE(c.display_name, r.customer_name), x.reason,
-                       x.total, x.receipt_id, false, x.created_by_name, x.created_at
+                       x.total, x.receipt_id, (r.voided_at IS NOT NULL), x.created_by_name, x.created_at
                   FROM sales_returns x
                   JOIN sales_receipts r ON r.id = x.receipt_id
                   LEFT JOIN clinic_clients c ON c.id = x.client_id
@@ -117,6 +117,51 @@ const JOURNAL_SOURCES: Record<JournalKind, string> = {
 export class FinanceReportRepository {
   constructor(private readonly db: Knex) {}
 
+  /** The caller's "تحديد كمقروء" marks: alert key → fingerprint when read. */
+  async alertReads(organizationId: string, userId: string): Promise<Map<string, string>> {
+    const rows = await this.db('finance_alert_reads')
+      .where({ organization_id: organizationId, user_id: userId })
+      .select<{ alert_key: string; fingerprint: string }[]>('alert_key', 'fingerprint');
+    return new Map(rows.map((r) => [r.alert_key, r.fingerprint]));
+  }
+
+  /**
+   * Marks these alerts read at their current fingerprint (re-marking updates
+   * it). `pruneOthers` (mark all) drops the caller's marks of alerts that are
+   * no longer raised, so the table only holds live ones.
+   */
+  async markAlertsRead(
+    organizationId: string,
+    userId: string,
+    marks: { key: string; fingerprint: string }[],
+    pruneOthers: boolean,
+  ): Promise<void> {
+    await this.db.transaction(async (trx) => {
+      if (pruneOthers) {
+        await trx('finance_alert_reads')
+          .where({ organization_id: organizationId, user_id: userId })
+          .whereNotIn(
+            'alert_key',
+            marks.map((m) => m.key),
+          )
+          .del();
+      }
+      if (marks.length === 0) return;
+      await trx('finance_alert_reads')
+        .insert(
+          marks.map((m) => ({
+            organization_id: organizationId,
+            user_id: userId,
+            alert_key: m.key,
+            fingerprint: m.fingerprint,
+            read_at: trx.fn.now(),
+          })),
+        )
+        .onConflict(['organization_id', 'user_id', 'alert_key'])
+        .merge(['fingerprint', 'read_at']);
+    });
+  }
+
   async totals(organizationId: string, p: Period): Promise<ReportTotalsRow> {
     const binds: Array<string | number> = [];
     /** `organization_id = ?` + the period bounds of `col`, bound in order. */
@@ -127,23 +172,26 @@ export class FinanceReportRepository {
     const sql = `
       SELECT
         (SELECT COUNT(*) FROM sales_receipts r
-          WHERE ${scope('r.organization_id', 'r.sale_date')}) AS receipts_count,
+          WHERE ${scope('r.organization_id', 'r.sale_date')} AND r.voided_at IS NULL) AS receipts_count,
         (SELECT COALESCE(SUM(r.total), 0) FROM sales_receipts r
-          WHERE ${scope('r.organization_id', 'r.sale_date')}) AS sales_total,
+          WHERE ${scope('r.organization_id', 'r.sale_date')} AND r.voided_at IS NULL) AS sales_total,
         (SELECT COALESCE(SUM(l.unit_cost * l.quantity), 0)
            FROM sales_receipt_lines l JOIN sales_receipts r ON r.id = l.receipt_id
-          WHERE ${scope('r.organization_id', 'r.sale_date')}) AS cost_sold,
+          WHERE ${scope('r.organization_id', 'r.sale_date')} AND r.voided_at IS NULL) AS cost_sold,
         (SELECT COUNT(*)
            FROM sales_receipt_lines l JOIN sales_receipts r ON r.id = l.receipt_id
-          WHERE ${scope('r.organization_id', 'r.sale_date')}
+          WHERE ${scope('r.organization_id', 'r.sale_date')} AND r.voided_at IS NULL
             AND l.is_manual = false AND l.unit_cost IS NULL) AS uncosted_lines,
-        (SELECT COALESCE(SUM(t.total), 0) FROM sales_returns t
-          WHERE ${scope('t.organization_id', 't.return_date')}) AS sales_returns,
+        (SELECT COALESCE(SUM(t.total), 0)
+           FROM sales_returns t JOIN sales_receipts r ON r.id = t.receipt_id
+          WHERE ${scope('t.organization_id', 't.return_date')} AND r.voided_at IS NULL) AS sales_returns,
         (SELECT COALESCE(SUM(l.unit_cost * rl.quantity), 0)
            FROM sales_return_lines rl
            JOIN sales_returns t ON t.id = rl.return_id
            JOIN sales_receipt_lines l ON l.id = rl.receipt_line_id
-          WHERE ${scope('t.organization_id', 't.return_date')} AND rl.restocked = true) AS cost_restocked,
+           JOIN sales_receipts r ON r.id = t.receipt_id
+          WHERE ${scope('t.organization_id', 't.return_date')} AND rl.restocked = true
+            AND r.voided_at IS NULL) AS cost_restocked,
         (SELECT COALESCE(SUM(x.amount), 0) FROM org_expenses x
           WHERE ${scope('x.organization_id', 'x.expense_date')} AND x.deleted_at IS NULL) AS expenses,
         (SELECT COALESCE(SUM(pi.total), 0) FROM purchase_invoices pi
@@ -189,14 +237,15 @@ export class FinanceReportRepository {
            SELECT COALESCE(l.item_id::text, 'm:' || lower(l.name)) AS k, l.name,
                   l.quantity AS qty, l.line_total AS amount
              FROM sales_receipt_lines l JOIN sales_receipts r ON r.id = l.receipt_id
-            WHERE r.organization_id = ?${sold}
+            WHERE r.organization_id = ? AND r.voided_at IS NULL${sold}
            UNION ALL
            SELECT COALESCE(l.item_id::text, 'm:' || lower(l.name)), l.name,
                   -rl.quantity, -rl.amount
              FROM sales_return_lines rl
              JOIN sales_returns t ON t.id = rl.return_id
              JOIN sales_receipt_lines l ON l.id = rl.receipt_line_id
-            WHERE t.organization_id = ?${returned}
+             JOIN sales_receipts r ON r.id = t.receipt_id
+            WHERE t.organization_id = ? AND r.voided_at IS NULL${returned}
          ) z
         GROUP BY z.k
        HAVING SUM(z.qty) > 0

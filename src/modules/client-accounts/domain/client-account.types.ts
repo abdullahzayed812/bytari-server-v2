@@ -18,7 +18,7 @@ export interface AccountRow {
 }
 
 /** What owns a ledger entry posted by another module. */
-export type LedgerSourceType = 'SALE' | 'SALE_RETURN';
+export type LedgerSourceType = 'SALE' | 'SALE_RETURN' | 'SALE_VOID';
 export interface LedgerSource {
   type: LedgerSourceType;
   id: string;

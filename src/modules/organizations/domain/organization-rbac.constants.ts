@@ -163,6 +163,10 @@ export const ORG_PERMISSION_KEYS = [
   'sale.read',
   'sale.create',
   'sale.return',
+  // Receipt corrections — "تعديل الوصل" (void + reissue) and "حذف الوصل" (void).
+  // History is kept; no role by default (owner override / explicit grant).
+  'sale.edit',
+  'sale.delete',
   // Finance slice B — suppliers, purchases ("المشتريات"), expenses and the
   // profit report. All carry cost / profit: no role gets them by default.
   'supplier.read',
@@ -329,6 +333,9 @@ export const ORG_PERMISSION_DEFINITIONS: Record<OrgPermissionKey, string> = {
   'sale.read': 'View sales receipts and returns',
   'sale.create': 'Issue a sales receipt (cash, partial or on credit)',
   'sale.return': 'Record a return against a sales receipt',
+  'sale.edit':
+    'Correct a sales receipt (the receipt is voided and a corrected one is issued; history is kept)',
+  'sale.delete': 'Delete (void) a sales receipt: stock is restored and its debt credited',
   'supplier.read': 'View suppliers, their purchases and what is owed to them',
   'supplier.manage': 'Add, edit, archive and restore suppliers',
   'supplier.payment': 'Record a payment to a supplier',

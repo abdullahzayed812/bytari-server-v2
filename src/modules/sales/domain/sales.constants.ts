@@ -46,8 +46,17 @@ export const MOVEMENT_KINDS = [
   // Finance slice B — stock in from a supplier, and back to them.
   'PURCHASE',
   'PURCHASE_RETURN',
+  // A voided receipt ("حذف الوصل") puts its un-returned stock back.
+  'SALE_VOID',
 ] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
+
+/**
+ * Receipt currency ("عملة الوصل", إعدادات الوصل): Iraqi dinar, US dollar, or no
+ * currency symbol. Snapshotted on every receipt; amounts stay whole units.
+ */
+export const RECEIPT_CURRENCIES = ['IQD', 'USD', 'NONE'] as const;
+export type ReceiptCurrency = (typeof RECEIPT_CURRENCIES)[number];
 
 export const PAYMENT_METHODS = ['CASH', 'PARTIAL', 'CREDIT'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -59,6 +68,7 @@ export const SALES_ORGANIZATION_TYPES = ['CLINIC', 'VETERINARY_OFFICE'] as const
 export const MAX_PRICE = 1_000_000_000n;
 export const MAX_QUANTITY = 1_000_000;
 export const MAX_RECEIPT_LINES = 100;
+export const MAX_VOID_REASON = 500;
 
 /** The design's "مخزون منخفض" line when an item sets no threshold of its own (`qty <= 5`). */
 export const DEFAULT_LOW_STOCK_THRESHOLD = 5;
@@ -78,6 +88,10 @@ export const SalePermission = {
   READ: 'sale.read',
   CREATE: 'sale.create',
   RETURN: 'sale.return',
+  /** "تعديل الوصل" — void + reissue a corrected receipt (no role by default). */
+  EDIT: 'sale.edit',
+  /** "حذف الوصل" — void a receipt (no role by default). */
+  DELETE: 'sale.delete',
 } as const;
 
 export const SalesAuditAction = {
@@ -90,6 +104,8 @@ export const SalesAuditAction = {
   STOCK_CORRECTED: 'INVENTORY_STOCK_CORRECTED',
   RECEIPT_CREATED: 'SALES_RECEIPT_CREATED',
   RETURN_CREATED: 'SALES_RETURN_CREATED',
+  RECEIPT_VOIDED: 'SALES_RECEIPT_VOIDED',
+  RECEIPT_REISSUED: 'SALES_RECEIPT_REISSUED',
 } as const;
 
 export const SalesAuditEntity = {

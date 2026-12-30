@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import type { ReceiptCurrency } from '../../sales/domain/sales.constants.js';
 import type { ItemRow } from '../../sales/domain/sales.types.js';
 import type {
   OfficeEntryKind,
@@ -146,7 +147,11 @@ export class OrgToolsRepository {
 
   async upsertReceiptSettings(
     organizationId: string,
-    values: ReceiptColors & { template: ReceiptTemplate; logoKey?: string | null },
+    values: ReceiptColors & {
+      template: ReceiptTemplate;
+      logoKey?: string | null;
+      currency?: ReceiptCurrency;
+    },
     userId: string,
     trx: Knex.Transaction,
   ): Promise<void> {
@@ -161,6 +166,7 @@ export class OrgToolsRepository {
       updated_at: trx.fn.now(),
     };
     if (values.logoKey !== undefined) row.logo_key = values.logoKey;
+    if (values.currency !== undefined) row.currency = values.currency;
     await trx('org_receipt_settings')
       .insert(row)
       .onConflict('organization_id')

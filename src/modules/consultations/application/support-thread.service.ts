@@ -357,7 +357,7 @@ export class SupportThreadService {
         conversationInstruction: current.aiInstruction,
       });
     } catch (err) {
-      this.log.warn({ err, threadId }, 'AI responder failed — thread left open and intact');
+      this.log.error({ err, threadId }, 'AI responder failed — thread left open and intact');
       return;
     }
     if (!reply) return;

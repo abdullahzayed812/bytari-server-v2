@@ -22,6 +22,7 @@ import type {
   SupplierPaymentBody,
   SuppliersQuery,
   UpdateSupplierBody,
+  MarkAlertsReadBody,
 } from './finance.schemas.js';
 
 type OrgParams = { organizationId: string };
@@ -170,6 +171,20 @@ export class FinanceController {
     sendSuccess(
       res,
       await this.reports.alerts(organizationId, requireAuth(req), requireOrganization(req).type),
+    );
+  };
+
+  markAlertsRead = async (req: Request, res: Response): Promise<void> => {
+    const { organizationId } = validatedParams<OrgParams>(req);
+    const body = validatedBody<MarkAlertsReadBody>(req);
+    sendSuccess(
+      res,
+      await this.reports.markAlertsRead(
+        organizationId,
+        requireAuth(req),
+        requireOrganization(req).type,
+        body.keys ?? null,
+      ),
     );
   };
 

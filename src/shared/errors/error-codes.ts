@@ -333,6 +333,10 @@ export const ErrorCode = {
   SALE_REQUEST_REUSED: 'SALE_REQUEST_REUSED',
   /** A return quantity above what is still returnable on that line. */
   SALE_RETURN_EXCEEDS: 'SALE_RETURN_EXCEEDS',
+  /** The receipt was voided (deleted / corrected) — it takes no return, edit or second void. */
+  SALE_RECEIPT_VOIDED: 'SALE_RECEIPT_VOIDED',
+  /** A receipt with returns cannot be corrected (void it instead, or keep the returns). */
+  SALE_RECEIPT_HAS_RETURNS: 'SALE_RECEIPT_HAS_RETURNS',
   /** The supplier is archived — restore it before a new purchase or payment. */
   SUPPLIER_ARCHIVED: 'SUPPLIER_ARCHIVED',
   /** A supplier payment above what the organization still owes that supplier. */

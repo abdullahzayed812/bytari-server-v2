@@ -284,8 +284,8 @@ export interface ContainerDeps {
   eventBus?: EventBus;
   /**
    * AI reply generator for consultations / inquiries. Defaults to
-   * {@link RorkAiResponder} when `config.ai.enabled` (the keyless toolkit
-   * proxy), else {@link NoopAiResponder}. Tests inject a stub.
+   * {@link RorkAiResponder} when `config.ai.enabled` (Rork toolkit v2, needs
+   * AI_TOOLKIT_API_KEY), else {@link NoopAiResponder}. Tests inject a stub.
    */
   aiResponder?: AiResponderPort;
   /**
@@ -1493,11 +1493,21 @@ export function createContainer(deps: ContainerDeps): Container {
     eventBus,
     logger,
   );
+  if (!deps.aiResponder && config.ai.enabled && !config.ai.apiKey) {
+    logger.error(
+      'AI_TOOLKIT_API_KEY is not set — consultation / inquiry AI replies will fail until it is configured',
+    );
+  }
   const aiResponder: AiResponderPort =
     deps.aiResponder ??
     (config.ai.enabled
       ? new RorkAiResponder(
-          { url: config.ai.toolkitUrl, timeoutMs: config.ai.toolkitTimeoutMs },
+          {
+            url: config.ai.toolkitUrl,
+            timeoutMs: config.ai.toolkitTimeoutMs,
+            apiKey: config.ai.apiKey,
+            model: config.ai.model,
+          },
           logger,
         )
       : new NoopAiResponder());

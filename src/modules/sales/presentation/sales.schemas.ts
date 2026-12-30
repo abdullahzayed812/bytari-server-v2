@@ -15,6 +15,7 @@ import {
   MAX_PRICE,
   MAX_QUANTITY,
   MAX_RECEIPT_LINES,
+  MAX_VOID_REASON,
 } from '../domain/sales.constants.js';
 
 export const orgParamsSchema = z.object({ organizationId: z.string().uuid() });
@@ -213,21 +214,44 @@ const manualLine = z
   })
   .strict();
 
+const receiptFields = {
+  requestId: z.string().uuid(),
+  clientId: z.string().uuid().nullable(),
+  /** "بدون اسم" with a typed name — only without `clientId` (no account here). */
+  customerName: optText(160),
+  saleDate: dateOnlySchema(),
+  lines: z
+    .array(z.union([manualLine, stockLine]))
+    .min(1)
+    .max(MAX_RECEIPT_LINES),
+  paidAmount: priceSchema,
+  dueDate: dateOnlySchema().nullable().optional(),
+  note: optText(500),
+};
+const nameOnlyWithoutClient = {
+  check: (b: { clientId: string | null; customerName?: string | null }) =>
+    !(b.clientId && b.customerName),
+  message: { message: 'customerName is only for a sale without a client', path: ['customerName'] },
+};
+
 export const createReceiptBodySchema = z
-  .object({
-    requestId: z.string().uuid(),
-    clientId: z.string().uuid().nullable(),
-    saleDate: dateOnlySchema(),
-    lines: z
-      .array(z.union([manualLine, stockLine]))
-      .min(1)
-      .max(MAX_RECEIPT_LINES),
-    paidAmount: priceSchema,
-    dueDate: dateOnlySchema().nullable().optional(),
-    note: optText(500),
-  })
-  .strict();
+  .object(receiptFields)
+  .strict()
+  .refine(nameOnlyWithoutClient.check, nameOnlyWithoutClient.message);
 export type CreateReceiptBody = z.infer<typeof createReceiptBodySchema>;
+
+/** `POST …/receipts/:receiptId/reissue` — "تعديل الوصل": the corrected receipt + why. */
+export const reissueReceiptBodySchema = z
+  .object({ ...receiptFields, reason: z.string().trim().min(1).max(MAX_VOID_REASON) })
+  .strict()
+  .refine(nameOnlyWithoutClient.check, nameOnlyWithoutClient.message);
+export type ReissueReceiptBody = z.infer<typeof reissueReceiptBodySchema>;
+
+/** `POST …/receipts/:receiptId/void` — "حذف الوصل". */
+export const voidReceiptBodySchema = z
+  .object({ reason: z.string().trim().min(1).max(MAX_VOID_REASON) })
+  .strict();
+export type VoidReceiptBody = z.infer<typeof voidReceiptBodySchema>;
 
 const booleanQuery = z
   .enum(['true', 'false'])

@@ -549,6 +549,22 @@ export class ClientAccountService {
     );
   }
 
+  /**
+   * Outstanding balance read INSIDE a sales transaction, so it sees that
+   * transaction's own earlier postings (a corrected receipt's new charge).
+   * Locks in the same order as every posting (client, then account).
+   */
+  async balanceInTx(
+    tx: Knex.Transaction,
+    organizationId: string,
+    clientId: string,
+  ): Promise<bigint> {
+    await this.lockClient(organizationId, clientId, tx);
+    await this.accounts.ensureAccount(organizationId, clientId, tx);
+    const account = await this.accounts.lockAccount(organizationId, clientId, tx);
+    return account ? fromDb(account.balance) : 0n;
+  }
+
   /** After the sales commit: the linked client's "account changed" push (ids only). */
   async publishSourcedEntry(client: ClinicClient, entry: EntryRow): Promise<void> {
     await this.publishPosted(client, entry);

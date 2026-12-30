@@ -19,6 +19,7 @@ import {
   type DoseMode,
   type DoseProfile,
 } from '../../sales/domain/dose.js';
+import type { ReceiptCurrency } from '../../sales/domain/sales.constants.js';
 import {
   ACTIVITY_DETAIL_KEYS,
   OFFICE_DATES_WINDOW_DAYS,
@@ -56,6 +57,8 @@ export interface ReceiptSettingsInput extends ReceiptColors {
   template: ReceiptTemplate;
   /** undefined = keep; null = back to the organization logo. */
   logoKey?: string | null;
+  /** "عملة الوصل"; undefined = keep. */
+  currency?: ReceiptCurrency;
 }
 
 export interface OfficeEntryInput {
@@ -233,6 +236,7 @@ export class OrgToolsService {
       return {
         template: 'DEFAULT',
         ...RECEIPT_PRESETS.DEFAULT,
+        currency: 'IQD',
         logoUrl: null,
         hasCustomLogo: false,
       };
@@ -243,6 +247,7 @@ export class OrgToolsService {
       secondaryColor: row.secondary_color,
       softColor: row.soft_color,
       bgColor: row.bg_color,
+      currency: row.currency ?? 'IQD',
       logoUrl: await this.inventory.imageUrl(row.logo_key),
       hasCustomLogo: row.logo_key !== null,
     };
@@ -271,7 +276,7 @@ export class OrgToolsService {
       previousLogo = current?.logo_key ?? null;
       await this.repo.upsertReceiptSettings(
         organizationId,
-        { ...colors, template, logoKey: input.logoKey },
+        { ...colors, template, logoKey: input.logoKey, currency: input.currency },
         actor.principal.userId,
         tx,
       );
@@ -284,6 +289,10 @@ export class OrgToolsService {
           metadata: {
             organizationId,
             template,
+            ...(input.currency ? { currency: input.currency } : {}),
+            ...(input.currency && current && current.currency !== input.currency
+              ? { previousCurrency: current.currency }
+              : {}),
             logoChanged: input.logoKey !== undefined,
           },
           context: actor.context,
