@@ -200,6 +200,8 @@ export class FinanceReportService {
         supplierDues.push({
           kind: 'SUPPLIER_DUE',
           id: d.supplier_id,
+          // One alert per unpaid purchase: `id` (the supplier) can repeat.
+          keyId: d.purchase_id,
           title: d.supplier_name,
           flags: d.due_date < today ? ['OVERDUE'] : ['DUE_SOON'],
           quantity: null,
@@ -239,8 +241,8 @@ export class FinanceReportService {
 
     const reads = await this.repo.alertReads(organizationId, principal.userId);
     const decorate = (list: RawAlert[]): FinanceAlertDTO[] =>
-      list.map((a) => {
-        const key = alertKey(a);
+      list.map(({ keyId, ...a }) => {
+        const key = alertKey({ kind: a.kind, id: keyId ?? a.id });
         return { ...a, key, read: reads.get(key) === alertFingerprint(a) };
       });
     const groups = {
@@ -285,7 +287,10 @@ export class FinanceReportService {
   }
 }
 
-type RawAlert = Omit<FinanceAlertDTO, 'key' | 'read'>;
+type RawAlert = Omit<FinanceAlertDTO, 'key' | 'read'> & {
+  /** What identifies the alert when `id` alone is not unique. */
+  keyId?: string;
+};
 
 /** Stable identity of a computed alert. */
 export const alertKey = (a: Pick<FinanceAlertDTO, 'kind' | 'id'>): string => `${a.kind}:${a.id}`;

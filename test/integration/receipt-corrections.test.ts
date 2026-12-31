@@ -572,4 +572,46 @@ describe('"التنبيهات" — mark read / mark all read', () => {
       .send({});
     expect(outsider.status).toBe(403);
   });
+
+  it('two due purchases of one supplier are two alerts, each marked on its own', async () => {
+    const s = await setup();
+    const o = s.owner.accessToken;
+    const alerts = `${org(s.clinic.id)}/finance/alerts`;
+    const it1 = await createItem(o, s.clinic.id, { lowStockThreshold: 0 });
+    const supplier = await request(app)
+      .post(`${org(s.clinic.id)}/suppliers`)
+      .set(bearer(o))
+      .send({ name: 'Noor' });
+    for (const dueDate of ['2026-01-10', '2026-01-20']) {
+      const p = await request(app)
+        .post(`${org(s.clinic.id)}/purchases`)
+        .set(bearer(o))
+        .send({
+          requestId: randomUUID(),
+          supplierId: supplier.body.data.id,
+          purchaseDate: '2026-01-01',
+          paidAmount: '0',
+          dueDate,
+          lines: [{ itemId: it1.id, quantity: 1, unitCost: '3000' }],
+        });
+      expect(p.status, JSON.stringify(p.body)).toBe(201);
+    }
+
+    const first = await request(app).get(alerts).set(bearer(o));
+    const dues = first.body.data.supplierDues as { id: string; key: string }[];
+    expect(first.body.data.unread).toBe(2);
+    expect(dues.map((d) => d.id)).toEqual([supplier.body.data.id, supplier.body.data.id]);
+    expect(new Set(dues.map((d) => d.key)).size).toBe(2);
+    expect(dues[0]).not.toHaveProperty('keyId');
+
+    const one = await request(app)
+      .post(`${alerts}/read`)
+      .set(bearer(o))
+      .send({ keys: [dues[0]!.key] });
+    expect(one.body.data.unread).toBe(1);
+    const all = await request(app).post(`${alerts}/read`).set(bearer(o)).send({});
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.data.unread).toBe(0);
+    expect((await request(app).get(alerts).set(bearer(o))).body.data.unread).toBe(0);
+  });
 });
